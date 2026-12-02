@@ -177,7 +177,38 @@ async function resolveProfileForZoweEditor(
 }
 
 /**
- * Stats a Zowe URI with fetch=true then opens it in the editor (preview: false).
+ * Maps `zowe-jobs:/<profile>/<jobId>/<numeric spool ID>` to the URI of the spool entry as Zowe
+ * Explorer names it. Explorer joins the non-empty fields `jobname.jobid.stepname.procstep.ddname.id`,
+ * and the fields present differ by backend (z/OSMF: `MYJOB.JOB00123.JES2.JESMSGLG.2`; Zowe Remote
+ * SSH: `JES2.JESMSGLG.2`), but the name always ends in `.<id>`.
+ *
+ * Any other URI is returned unchanged. Throws `FileNotFound` when the job has no such spool file.
+ */
+async function resolveJobSpoolUri(uri: vscode.Uri): Promise<vscode.Uri> {
+  const segments = uri.path.split('/').filter(Boolean);
+  if (segments.length !== 3 || !/^\d+$/.test(segments[2])) return uri;
+  const id = segments[2];
+  const jobUri = uri.with({ path: `/${segments[0]}/${segments[1]}` });
+  try {
+    // Explorer creates the job and spool entries on a read, not on a stat or a directory listing.
+    await vscode.workspace.fs.readFile(uri);
+  } catch {
+    // Expected: the numeric name itself never matches an entry.
+  }
+  const entries = await vscode.workspace.fs.readDirectory(jobUri);
+  const match = entries.find(([name]) => name === id || name.endsWith(`.${id}`));
+  if (!match) throw vscode.FileSystemError.FileNotFound(uri);
+  // `Uri.path` is the decoded form, so the entry name goes in as is (job and step names may
+  // contain `$`, `#` or `@`, which must not be percent-encoded twice).
+  return jobUri.with({ path: `${jobUri.path}/${match[0]}` });
+}
+
+/**
+ * Makes Zowe Explorer fetch a Zowe URI, then opens it in the editor (preview: false).
+ *
+ * Data set and USS URIs are fetched by a stat with `fetch=true`. Explorer's jobs provider ignores
+ * `fetch=true` on stat, so a spool file is resolved to Explorer's entry name and read once instead:
+ * the read creates the entry that `openTextDocument` stats before it reads.
  */
 async function openZoweUriInEditor(
   log: vscode.LogOutputChannel,
@@ -185,9 +216,14 @@ async function openZoweUriInEditor(
   logLabel: string,
   pathDisplay: string
 ): Promise<void> {
-  const uriWithFetch = uri.with({ query: 'fetch=true' });
+  let uriWithFetch = uri.with({ query: 'fetch=true' });
   try {
-    await vscode.workspace.fs.stat(uriWithFetch);
+    if (uri.scheme === 'zowe-jobs') {
+      uriWithFetch = await resolveJobSpoolUri(uri);
+      await vscode.workspace.fs.readFile(uriWithFetch);
+    } else {
+      await vscode.workspace.fs.stat(uriWithFetch);
+    }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
     log.warn(`${logLabel}: stat failed for ${pathDisplay}`, { message });

@@ -119,7 +119,7 @@ suite('Open job spool file in editor', () => {
       // z/OSMF naming
       JOB00123: ['MYJOB.JOB00123.JES2.JESMSGLG.2', 'MYJOB.JOB00123.STEP1.SYSOUT.102'],
       // Zowe Remote SSH naming
-      JOB00456: ['JES2.JESMSGLG.2', 'JES2.JESJCL.3', 'STEP1.SYSOUT.102'],
+      JOB00456: ['STEP1.SYSOUT.102', 'JES2.JESMSGLG.2', 'JES2.JESJCL.3'],
       JOB00789: ['MYJOB.JOB00789.JES2.JESMSGLG.2'],
       // national characters are valid in job and step names
       JOB00321: ['PAY$ROLL.JOB00321.STEP#1.SYSOUT.104'],

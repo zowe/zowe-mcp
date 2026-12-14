@@ -35,8 +35,10 @@ import * as path from 'node:path';
 import { getLogger } from '../../server.js';
 import type {
   BackendProgressCallback,
+  BackupToFileResult,
   CertActionResult,
   ConnectCertificateOptions,
+  CreateBackupOptions,
   CreateDatasetApplied,
   CreateDatasetOptions,
   CreateDatasetResult,
@@ -64,12 +66,16 @@ import type {
   ReadUssFileResult,
   RecordFormat,
   RenameCertificateOptions,
+  RestoreBackupOptions,
+  RestoreFromFileResult,
   SearchInDatasetOptions,
   SearchInDatasetResult,
   SetDefaultCertificateOptions,
   ShowCertificateOptions,
   ShowCertificateResult,
   SubmitJobResult,
+  TransferResourcesOptions,
+  TransferResourcesResult,
   TrustCertificateOptions,
   UssFileEntry,
   ViewSyslogOptions,
@@ -175,6 +181,157 @@ export function matchPattern(dsn: string, pattern: string): boolean {
 
   const regex = new RegExp(`^${regexStr}$`, 'i');
   return regex.test(dsn);
+}
+
+// ---------------------------------------------------------------------------
+// Backup archive (mock format)
+// ---------------------------------------------------------------------------
+
+/** One file of a resource in a mock backup archive. */
+interface MockBackupFile {
+  /** Path relative to the resource. Empty for a resource that is one file. */
+  path: string;
+  /** Content as base64. */
+  data: string;
+}
+
+/** One data set or USS path in a mock backup archive. */
+interface MockBackupResource {
+  type: 'dataset' | 'uss';
+  /** Data set name or absolute USS path. */
+  name: string;
+  /** True for a PDS, a PDS/E, or a USS directory. */
+  directory: boolean;
+  files: MockBackupFile[];
+  /** Content of the metadata file of a sequential data set. */
+  meta?: string;
+}
+
+/**
+ * Mock backup archive. The real backend makes a pax archive of DFSMSdss dumps.
+ * The mock backend keeps the same operations with a JSON document.
+ */
+export interface MockBackupArchive {
+  format: typeof MOCK_BACKUP_FORMAT;
+  version: 1;
+  resources: MockBackupResource[];
+}
+
+const MOCK_BACKUP_FORMAT = 'zowe-mcp-mock-backup';
+
+/** Options of a mock restore. Same meaning as `RestoreBackupOptions`. */
+export interface MockRestoreOptions {
+  replace?: boolean;
+  rename?: string[];
+}
+
+/** Reads all files below `root` (or `root` itself when it is a file). */
+async function readBackupFiles(root: string, relative = ''): Promise<MockBackupFile[]> {
+  const current = path.join(root, relative);
+  if (!(await isDirectory(current))) {
+    return [{ path: relative, data: (await fs.readFile(current)).toString('base64') }];
+  }
+  const files: MockBackupFile[] = [];
+  for (const entry of (await fs.readdir(current)).sort()) {
+    files.push(...(await readBackupFiles(root, relative ? `${relative}/${entry}` : entry)));
+  }
+  return files;
+}
+
+/** Parses and checks a mock backup archive. The archive can come from a source that is not trusted. */
+export function parseMockBackupArchive(text: string): MockBackupArchive {
+  let archive: MockBackupArchive;
+  try {
+    archive = JSON.parse(text) as MockBackupArchive;
+  } catch {
+    throw new Error('The file is not a backup archive.');
+  }
+  if (archive?.format !== MOCK_BACKUP_FORMAT || !Array.isArray(archive.resources)) {
+    throw new Error('The file is not a backup archive.');
+  }
+  for (const resource of archive.resources) {
+    const validType = resource?.type === 'dataset' || resource?.type === 'uss';
+    const validMeta = resource?.meta === undefined || typeof resource.meta === 'string';
+    if (!validType || typeof resource.name !== 'string' || !Array.isArray(resource.files)) {
+      throw new Error('The backup archive has an entry that is not valid.');
+    }
+    if (!validMeta) {
+      throw new Error('The backup archive has an entry that is not valid.');
+    }
+    checkBackupResourceName(resource.type, resource.name);
+    for (const file of resource.files) {
+      if (typeof file?.path !== 'string' || typeof file.data !== 'string') {
+        throw new Error('The backup archive has an entry that is not valid.');
+      }
+      const segments = file.path.split(/[\\/]/);
+      if (path.isAbsolute(file.path) || segments.includes('..')) {
+        throw new Error(`The backup archive has an unsafe path: ${file.path}`);
+      }
+    }
+  }
+  return archive;
+}
+
+/** Full data set name: one to 22 qualifiers of one to eight characters, 44 characters in total. */
+const MOCK_BACKUP_DSN = /^[A-Z$#@][A-Z0-9$#@-]{0,7}(\.[A-Z$#@][A-Z0-9$#@-]{0,7})*$/;
+
+/**
+ * Checks the name of a resource before the mock backend makes a filesystem path from it.
+ * The name comes from an archive or from a rename rule, so it can have parts that leave the mock directory.
+ */
+function checkBackupResourceName(type: MockBackupResource['type'], name: string): void {
+  if (type === 'uss') {
+    const segments = name.split('/');
+    const safe = name.startsWith('/') && !segments.includes('..') && !name.includes('\\');
+    if (!safe || segments.every(segment => segment === '')) {
+      throw new Error(`The backup archive has an unsafe path: ${name}`);
+    }
+  } else if (!MOCK_BACKUP_DSN.test(name) || name.length > 44) {
+    throw new Error(`The backup archive has a data set name that is not valid: ${name}`);
+  }
+}
+
+/** Returns the new name of a resource after the `OLD=NEW` rename rules. */
+function applyBackupRename(resource: MockBackupResource, rename: string[] | undefined): string {
+  for (const rule of rename ?? []) {
+    const eq = rule.indexOf('=');
+    if (eq <= 0 || eq === rule.length - 1) {
+      throw new Error(`invalid rename '${rule}'; use the format OLD=NEW`);
+    }
+    const oldName = rule.slice(0, eq).trim();
+    const newName = rule.slice(eq + 1).trim();
+    if (oldName.startsWith('/') !== (resource.type === 'uss')) continue;
+    if (resource.type === 'uss') {
+      if (!newName.startsWith('/')) {
+        throw new Error(
+          `invalid rename '${rule}'; the new name of a USS path must be an absolute path`
+        );
+      }
+      if (resource.name === oldName) return newName;
+      if (resource.name.startsWith(`${oldName}/`)) {
+        return newName + resource.name.slice(oldName.length);
+      }
+    } else if (matchPattern(resource.name, oldName)) {
+      if (/[*%]/.test(newName)) {
+        throw new Error(
+          `invalid rename '${rule}'; the mock backend needs a full new data set name`
+        );
+      }
+      return newName.toUpperCase();
+    }
+  }
+  return resource.name;
+}
+
+/** Sets the data set name in the content of a mock metadata file. */
+function renameInMeta(raw: string, dsn: string): string {
+  try {
+    const meta = JSON.parse(raw) as MockDatasetMeta;
+    if (typeof meta.dsn !== 'string') return raw;
+    return JSON.stringify({ ...meta, dsn }, null, 2);
+  } catch {
+    return raw;
+  }
 }
 
 // ---------------------------------------------------------------------------
@@ -1140,6 +1297,182 @@ export class FilesystemMockBackend implements ZosBackend {
     _progress?: BackendProgressCallback
   ): Promise<void> {
     return Promise.resolve();
+  }
+
+  // -------------------------------------------------------------------------
+  // Backup and restore
+  // -------------------------------------------------------------------------
+
+  /** Builds a mock backup archive from data set names, data set filters, and absolute USS paths. */
+  async createBackupArchive(systemId: SystemId, resources: string[]): Promise<MockBackupArchive> {
+    const archive: MockBackupArchive = { format: MOCK_BACKUP_FORMAT, version: 1, resources: [] };
+    for (const resource of resources) {
+      if (resource.startsWith('/')) {
+        const localPath = this.ussPath(systemId, resource);
+        if (!(await pathExists(localPath))) {
+          throw new Error(`USS path '${resource}' not found on ${systemId}.`);
+        }
+        archive.resources.push({
+          type: 'uss',
+          name: resource,
+          directory: await isDirectory(localPath),
+          files: await readBackupFiles(localPath),
+        });
+        continue;
+      }
+      const names = /[*%]/.test(resource)
+        ? (await this.listDatasets(systemId, resource, undefined, undefined, false)).map(
+            e => e.dsn
+          )
+        : [resource.toUpperCase()];
+      if (names.length === 0) {
+        throw new Error(`No data set matches '${resource}' on ${systemId}.`);
+      }
+      for (const dsn of names) {
+        const dsPath = this.datasetPath(systemId, dsn);
+        if (!(await pathExists(dsPath))) {
+          throw new Error(`Data set '${dsn}' not found on ${systemId}.`);
+        }
+        const directory = await isDirectory(dsPath);
+        const metaPath = path.join(path.dirname(dsPath), `${path.basename(dsPath)}_meta.json`);
+        archive.resources.push({
+          type: 'dataset',
+          name: dsn,
+          directory,
+          files: await readBackupFiles(dsPath),
+          ...(!directory && (await pathExists(metaPath))
+            ? { meta: await fs.readFile(metaPath, 'utf-8') }
+            : {}),
+        });
+      }
+    }
+    return archive;
+  }
+
+  /**
+   * Restores the resources of a mock backup archive.
+   * Checks all targets before it writes, so that a failure does not leave a partial restore.
+   *
+   * @returns The number of resources that were restored.
+   */
+  async restoreBackupArchive(
+    systemId: SystemId,
+    archive: MockBackupArchive,
+    options: MockRestoreOptions = {}
+  ): Promise<number> {
+    const targets: { resource: MockBackupResource; name: string; localPath: string }[] = [];
+    for (const resource of archive.resources) {
+      const name = applyBackupRename(resource, options.rename);
+      checkBackupResourceName(resource.type, name);
+      const localPath =
+        resource.type === 'uss' ? this.ussPath(systemId, name) : this.datasetPath(systemId, name);
+      // Second line of defense: the path of the resource must stay in the data of this system
+      const root = path.resolve(
+        resource.type === 'uss' ? this.ussPath(systemId, '/') : this.systemDir(systemId)
+      );
+      if (!path.resolve(localPath).startsWith(root + path.sep)) {
+        throw new Error(`The backup archive has an unsafe path: ${name}`);
+      }
+      if (!options.replace && (await pathExists(localPath))) {
+        const kind = resource.type === 'uss' ? 'USS path' : 'Data set';
+        throw new Error(
+          `${kind} '${name}' already exists on ${systemId}. Set replace to true, or use rename.`
+        );
+      }
+      targets.push({ resource, name, localPath });
+    }
+    for (const { resource, name, localPath } of targets) {
+      await fs.rm(localPath, { recursive: true, force: true });
+      for (const file of resource.files) {
+        const filePath = file.path ? path.join(localPath, file.path) : localPath;
+        await fs.mkdir(path.dirname(filePath), { recursive: true });
+        const content = Buffer.from(file.data, 'base64');
+        const isDatasetMeta = resource.type === 'dataset' && file.path === '_meta.json';
+        await fs.writeFile(
+          filePath,
+          isDatasetMeta ? renameInMeta(content.toString('utf-8'), name) : content
+        );
+      }
+      if (resource.directory) {
+        await fs.mkdir(localPath, { recursive: true });
+      }
+      if (resource.meta !== undefined) {
+        const metaPath = path.join(
+          path.dirname(localPath),
+          `${path.basename(localPath)}_meta.json`
+        );
+        await fs.writeFile(metaPath, renameInMeta(resource.meta, name));
+      }
+    }
+    return targets.length;
+  }
+
+  async backupToFile(
+    systemId: SystemId,
+    resources: string[],
+    localFile: string,
+    _options?: CreateBackupOptions,
+    _userId?: string,
+    _progress?: BackendProgressCallback
+  ): Promise<BackupToFileResult> {
+    if (await pathExists(localFile)) {
+      throw new Error(`Local file already exists: ${localFile}`);
+    }
+    const archive = await this.createBackupArchive(systemId, resources);
+    const text = JSON.stringify(archive);
+    await fs.writeFile(localFile, text);
+    return { resourceCount: archive.resources.length, bytesWritten: Buffer.byteLength(text) };
+  }
+
+  async restoreFromFile(
+    systemId: SystemId,
+    localFile: string,
+    options?: RestoreBackupOptions,
+    _userId?: string,
+    _progress?: BackendProgressCallback
+  ): Promise<RestoreFromFileResult> {
+    const text = await fs.readFile(localFile, 'utf-8');
+    const resourceCount = await this.restoreBackupArchive(
+      systemId,
+      parseMockBackupArchive(text),
+      options
+    );
+    return { resourceCount, bytesRead: Buffer.byteLength(text) };
+  }
+
+  async transferResources(
+    sourceSystemId: SystemId,
+    targetSystemId: SystemId,
+    resources: string[],
+    options: TransferResourcesOptions = {},
+    _progress?: BackendProgressCallback
+  ): Promise<TransferResourcesResult> {
+    const archive = await this.createBackupArchive(sourceSystemId, resources);
+    const resourceCount = await this.restoreBackupArchive(
+      targetSystemId,
+      archive,
+      options.restore
+    );
+    const deleted: string[] = [];
+    const deleteErrors: { resource: string; message: string }[] = [];
+    if (options.deleteSource) {
+      for (const resource of resources) {
+        try {
+          if (resource.startsWith('/')) {
+            await this.deleteUssFile(sourceSystemId, resource, true);
+          } else {
+            await this.deleteDataset(sourceSystemId, resource);
+          }
+          deleted.push(resource);
+        } catch (err) {
+          deleteErrors.push({
+            resource,
+            message: err instanceof Error ? err.message : String(err),
+          });
+        }
+      }
+    }
+    return { resourceCount, deleted, deleteErrors };
   }
 
   listApfLibraries(

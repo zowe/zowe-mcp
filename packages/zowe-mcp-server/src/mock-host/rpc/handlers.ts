@@ -18,6 +18,7 @@
  * Method names match the strings in zowex-sdk's RpcClientApi.
  */
 
+import { parseMockBackupArchive } from '../../zos/mock/filesystem-mock-backend.js';
 import { awaitReceive, nextPipePath, registerSend } from '../channels/stream-channel.js';
 import { ZosErrors } from '../errors.js';
 import type { MockHostStore } from '../store.js';
@@ -219,6 +220,25 @@ const renameMember: Handler = async (p, { store, systemId }) => {
 };
 
 const restoreDataset: Handler = () => ({});
+
+/** --------------------------------------------------------------- backup.* */
+
+const createBackup: Handler = async (p, { store, systemId }) => {
+  const file = p.file as string;
+  const archive = await store.backend.createBackupArchive(systemId, p.resources as string[]);
+  await store.backend.writeUssFile(systemId, file, JSON.stringify(archive));
+  return { file, resourceCount: archive.resources.length };
+};
+
+const restoreBackup: Handler = async (p, { store, systemId }) => {
+  const { text } = await store.backend.readUssFile(systemId, p.file as string);
+  const resourceCount = await store.backend.restoreBackupArchive(
+    systemId,
+    parseMockBackupArchive(text),
+    { replace: p.replace === true, rename: p.rename as string[] | undefined }
+  );
+  return { resourceCount };
+};
 
 /** ------------------------------------------------------------------ uss.* */
 
@@ -501,6 +521,9 @@ export const handlers: Record<string, Handler> = {
   renameDataset,
   renameMember,
   restoreDataset,
+  // backup.*
+  createBackup,
+  restoreBackup,
   // uss.*
   listFiles,
   readFile,

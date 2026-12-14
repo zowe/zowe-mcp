@@ -127,7 +127,7 @@ async function ensureContext(
 }
 
 /** Derive connection spec for job card lookup (user@host; port not in systemId so use default key). */
-function connectionSpecFor(systemId: string, userId: string): string {
+export function connectionSpecFor(systemId: string, userId: string): string {
   return `${userId}@${systemId}`;
 }
 
@@ -234,7 +234,7 @@ const JCL_MAX_STATEMENT_LENGTH = 71;
  * Substitute {jobname} and {programmer} in a job card template.
  * jobName defaults to userId + 'A' (truncated to 8 chars). programmer defaults to '' (max 19 chars).
  */
-function applyJobCardTemplate(
+export function applyJobCardTemplate(
   template: string,
   options: { userId: string; jobName?: string; programmer?: string }
 ): string {

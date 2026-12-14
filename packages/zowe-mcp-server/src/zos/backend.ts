@@ -754,6 +754,76 @@ export interface RenameCertificateOptions {
 // Backend interface
 // ---------------------------------------------------------------------------
 
+// ---------------------------------------------------------------------------
+// Backup and restore (DFSMSdss archive)
+// ---------------------------------------------------------------------------
+
+/** Options for the DFSMSdss batch job that a backup or a restore runs. */
+export interface BackupJobOptions {
+  /** Volume serial for the work data sets and for restored data sets. When omitted, the system selects the volume. */
+  volume?: string;
+  /** JOB statement for the DFSMSdss job. Separate lines with a newline. When omitted, the z/OS server uses its default JOB statement. */
+  jobCard?: string;
+}
+
+/** Options for a backup. */
+export interface CreateBackupOptions extends BackupJobOptions {
+  /** Primary space, in cylinders, of the work data sets for each data set resource. */
+  primarySpace?: number;
+  /** Secondary space, in cylinders, of the work data sets for each data set resource. */
+  secondarySpace?: number;
+}
+
+/** Options for a restore. */
+export interface RestoreBackupOptions extends BackupJobOptions {
+  /** Replace resources that exist. Defaults to false. */
+  replace?: boolean;
+  /** Catalog for the restored data sets. When omitted, the system uses the standard order of search. */
+  catalog?: string;
+  /** New names for restored resources. Each item is `OLD=NEW`. */
+  rename?: string[];
+}
+
+/** Result of a backup to a local file. */
+export interface BackupToFileResult {
+  /** Number of resources in the archive. */
+  resourceCount: number;
+  /** Size of the local archive in bytes. */
+  bytesWritten: number;
+}
+
+/** Result of a restore from a local file. */
+export interface RestoreFromFileResult {
+  /** Number of resources that were restored. */
+  resourceCount: number;
+  /** Size of the local archive in bytes. */
+  bytesRead: number;
+}
+
+/** Options for a transfer of resources from one system to another system. */
+export interface TransferResourcesOptions {
+  /** Options for the backup on the source system. */
+  backup?: CreateBackupOptions;
+  /** Options for the restore on the target system. */
+  restore?: RestoreBackupOptions;
+  /** Delete the resources on the source system after the restore of all resources completes. */
+  deleteSource?: boolean;
+  /** User ID on the source system (for backends that select a connection by user). */
+  sourceUserId?: string;
+  /** User ID on the target system (for backends that select a connection by user). */
+  targetUserId?: string;
+}
+
+/** Result of a transfer of resources from one system to another system. */
+export interface TransferResourcesResult {
+  /** Number of resources that were restored on the target system. */
+  resourceCount: number;
+  /** Resources that were deleted from the source system. Empty unless `deleteSource` is true. */
+  deleted: string[];
+  /** Resources that could not be deleted from the source system. */
+  deleteErrors: { resource: string; message: string }[];
+}
+
 /**
  * Backend-agnostic interface for z/OS data set operations.
  *
@@ -1172,6 +1242,57 @@ export interface ZosBackend {
     dsn: string,
     progress?: BackendProgressCallback
   ): Promise<void>;
+
+  // -------------------------------------------------------------------------
+  // Backup and restore operations
+  // -------------------------------------------------------------------------
+
+  /**
+   * Back up data sets (VSAM included) and USS files or directories to a local archive file.
+   * The local file must not exist.
+   *
+   * @param systemId - Source z/OS system.
+   * @param resources - Data set names, DFSMSdss data set filters, or absolute USS paths.
+   * @param localFile - Absolute path of the local archive to create.
+   */
+  backupToFile(
+    systemId: SystemId,
+    resources: string[],
+    localFile: string,
+    options?: CreateBackupOptions,
+    userId?: string,
+    progress?: BackendProgressCallback
+  ): Promise<BackupToFileResult>;
+
+  /**
+   * Restore the resources of a local archive file that {@link backupToFile} created.
+   *
+   * @param systemId - Target z/OS system.
+   * @param localFile - Absolute path of the local archive.
+   */
+  restoreFromFile(
+    systemId: SystemId,
+    localFile: string,
+    options?: RestoreBackupOptions,
+    userId?: string,
+    progress?: BackendProgressCallback
+  ): Promise<RestoreFromFileResult>;
+
+  /**
+   * Copy or move resources from one system to another system (or to new names on the same system).
+   * The archive goes from the source system to the target system as a stream. No local file is written.
+   *
+   * @param sourceSystemId - z/OS system that has the resources.
+   * @param targetSystemId - z/OS system that receives the resources.
+   * @param resources - Data set names, DFSMSdss data set filters, or absolute USS paths.
+   */
+  transferResources(
+    sourceSystemId: SystemId,
+    targetSystemId: SystemId,
+    resources: string[],
+    options?: TransferResourcesOptions,
+    progress?: BackendProgressCallback
+  ): Promise<TransferResourcesResult>;
 
   // -------------------------------------------------------------------------
   // System information operations (read-only)

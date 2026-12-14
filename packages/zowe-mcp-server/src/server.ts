@@ -36,6 +36,7 @@ import { registerDatasetPrompts } from './prompts/dataset-prompts.js';
 import { registerImprovementPrompts } from './prompts/improvement-prompts.js';
 import { registerDatasetResources } from './resources/dataset-resources.js';
 import { getServerPackageJson } from './runtime/asset-root.js';
+import { registerBackupTools } from './tools/backup/backup-tools.js';
 import { registerCertificateTools } from './tools/certificates/certificate-tools.js';
 import { registerConsoleTools } from './tools/console/console-tools.js';
 import { registerContextTools } from './tools/context/context-tools.js';
@@ -552,6 +553,22 @@ export function createServer(options?: CreateServerOptions): CreateServerResult 
         encodingOptions,
         mcpServer: server,
         localFilesFallbackDirectories: options?.localFilesFallbackDirectories ?? [],
+      },
+      logger
+    );
+    registerBackupTools(
+      server,
+      {
+        backend,
+        systemRegistry,
+        sessionState,
+        credentialProvider,
+        responseCache: responseCache ?? undefined,
+        encodingOptions,
+        mcpServer: server,
+        localFilesFallbackDirectories: options?.localFilesFallbackDirectories ?? [],
+        jobCardStore,
+        resolveJobCardConnectionSpec: options.resolveJobCardConnectionSpec,
       },
       logger
     );

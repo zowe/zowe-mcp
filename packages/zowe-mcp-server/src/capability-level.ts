@@ -274,8 +274,9 @@ export function buildCapabilityInstructions(
 
   if (maxLevel < ResourceEffect.EXECUTE) {
     lines.push(
-      'Execute z/OS operations — job submission and TSO/USS/console commands (requires tier "full") — examples:',
-      '  submitJob, submitJobFromDataset, submitJobFromUss, runSafeTsoCommand, runSafeUssCommand, runConsoleCommand',
+      'Execute z/OS operations — job submission, DFSMSdss backup/restore jobs, and TSO/USS/console commands (requires tier "full") — examples:',
+      '  submitJob, submitJobFromDataset, submitJobFromUss, runSafeTsoCommand, runSafeUssCommand, runConsoleCommand,',
+      '  backupToFile, restoreFromBackupFile, copyResourcesBetweenSystems, moveResourcesBetweenSystems',
       ''
     );
   }

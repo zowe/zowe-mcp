@@ -1064,6 +1064,17 @@ async function main(): Promise<void> {
           ],
         },
         {
+          label: 'Backup and Restore',
+          description:
+            'Back up and restore data sets (VSAM clusters included) and USS paths with DFSMSdss, and copy or move them between z/OS systems.',
+          toolNames: [
+            'backupToFile',
+            'restoreFromBackupFile',
+            'copyResourcesBetweenSystems',
+            'moveResourcesBetweenSystems',
+          ],
+        },
+        {
           label: 'Zowe Explorer',
           description:
             'Open z/OS resources in Zowe Explorer editor tabs. Available only when the VS Code Zowe Explorer extension is installed and active.',

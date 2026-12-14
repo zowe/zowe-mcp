@@ -108,6 +108,7 @@ export function registerContextTools(
         'system',
         'certificates',
         'local-files',
+        'backup',
       ]
     : ['context'];
 

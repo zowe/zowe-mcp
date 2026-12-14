@@ -98,7 +98,7 @@ async function getMcpRoots(mcpServer: McpServer): Promise<McpRoot[]> {
   }
 }
 
-async function resolveLocalPathForTool(
+export async function resolveLocalPathForTool(
   deps: LocalFileToolDeps,
   localPath: string
 ): Promise<{ absolutePath: string; rootUri: string; source: 'mcp' | 'fallback' }> {

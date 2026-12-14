@@ -16,20 +16,25 @@
  */
 
 import {
+  BackupUtils,
   ZSshUtils,
   type ZSshClient,
   type certificates as ZowexCerts,
 } from '@zowe/zowex-for-zowe-sdk';
 import { dump as yamlDump } from 'js-yaml';
+import { randomUUID } from 'node:crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { PassThrough } from 'node:stream';
 import type { CeedumpCollectedEventData } from '../../events.js';
 import { getCurrentMcpTool } from '../../mcp-tool-context.js';
 import { getLogger } from '../../server.js';
 import type {
   BackendProgressCallback,
+  BackupToFileResult,
   CertActionResult,
   ConnectCertificateOptions,
+  CreateBackupOptions,
   CreateDatasetApplied,
   CreateDatasetOptions,
   CreateDatasetResult,
@@ -55,12 +60,16 @@ import type {
   ReadJobFileResult,
   ReadUssFileResult,
   RenameCertificateOptions,
+  RestoreBackupOptions,
+  RestoreFromFileResult,
   SearchInDatasetOptions,
   SearchInDatasetResult,
   SetDefaultCertificateOptions,
   ShowCertificateOptions,
   ShowCertificateResult,
   SubmitJobResult,
+  TransferResourcesOptions,
+  TransferResourcesResult,
   TrustCertificateOptions,
   UssFileEntry,
   ViewSyslogOptions,
@@ -527,6 +536,61 @@ export interface NativeBackendOptions {
   onCeedumpCollected?: (data: CeedumpCollectedEventData) => void;
 }
 
+/** Context of one native operation, for error reports and for the operation timeout. */
+interface NativeOperationContext {
+  operation: string;
+  params: Record<string, unknown>;
+  /** Multiplies the operation timeout. Use for operations that make several long requests. */
+  timeoutScale?: number;
+}
+
+/**
+ * Timeout scale for backup operations. One operation runs a DFSMSdss job and sends the archive.
+ * The response timeout still applies to each request, so a long DFSMSdss job needs a larger response timeout.
+ */
+const BACKUP_TIMEOUT_SCALE = 10;
+
+/** Result of an operation that must not go through the error handler of an outer connection. */
+type Outcome<T> = { ok: true; value: T } | { ok: false; error: unknown };
+
+/** System of a transfer that an error comes from. */
+type TransferSide = 'source' | 'target';
+
+/** Error of a transfer, with the system that caused it. */
+class TransferSideError extends Error {
+  constructor(
+    readonly side: TransferSide,
+    readonly cause: unknown
+  ) {
+    super(cause instanceof Error ? cause.message : String(cause));
+  }
+}
+
+/** Shared state of one transfer. `stopped` is true after the transfer call ended. */
+interface TransferState {
+  stopped: boolean;
+}
+
+/** Returns the progress callback of the SDK that reports each new 10 percent step. */
+function percentProgress(
+  progress: BackendProgressCallback | undefined,
+  label: string
+): (percent: number) => void {
+  let lastStep = -1;
+  return percent => {
+    const step = Math.floor(percent / 10);
+    if (step > lastStep) {
+      lastStep = step;
+      progress?.(`${label} (${step * 10}%)`);
+    }
+  };
+}
+
+/** Returns a unique USS path for a temporary archive. */
+function tempArchivePath(): string {
+  return `/tmp/zowex-backup-${randomUUID()}.pax`;
+}
+
 export class NativeBackend {
   constructor(private readonly options: NativeBackendOptions) {}
 
@@ -536,7 +600,7 @@ export class NativeBackend {
     userId: string | undefined,
     fn: (client: ZSshClient) => Promise<T>,
     progress?: BackendProgressCallback,
-    operationContext?: { operation: string; params: Record<string, unknown> }
+    operationContext?: NativeOperationContext
   ): Promise<T> {
     const spec = this.options.getSpec(systemId, userId);
     if (!spec) {
@@ -566,7 +630,15 @@ export class NativeBackend {
 
     try {
       try {
-        return await this.connectAndRunOperation(spec, key, systemId, credentials, fn, progress);
+        return await this.connectAndRunOperation(
+          spec,
+          key,
+          systemId,
+          credentials,
+          fn,
+          progress,
+          operationContext?.timeoutScale
+        );
       } catch (attemptErr: unknown) {
         // SSH key auth failed: fall back to the password flow once (env / vault / elicitation /
         // VS Code prompt). markKeyFailed makes subsequent operations skip the key for this
@@ -584,7 +656,15 @@ export class NativeBackend {
           credentials = await this.options.credentialProvider.getCredentials(systemId, userId, {
             progress,
           });
-          return await this.connectAndRunOperation(spec, key, systemId, credentials, fn, progress);
+          return await this.connectAndRunOperation(
+            spec,
+            key,
+            systemId,
+            credentials,
+            fn,
+            progress,
+            operationContext?.timeoutScale
+          );
         }
         throw attemptErr;
       }
@@ -707,7 +787,8 @@ export class NativeBackend {
     systemId: SystemId,
     credentials: Credentials,
     fn: (client: ZSshClient) => Promise<T>,
-    progress?: BackendProgressCallback
+    progress?: BackendProgressCallback,
+    timeoutScale = 1
   ): Promise<T> {
     log.debug('Native backend: getOrCreate client', { key, systemId });
     const client = await this.options.clientCache.getOrCreate(spec, credentials, progress);
@@ -722,7 +803,8 @@ export class NativeBackend {
       rejectAbend(new Error(snippet));
     });
     const baseTimeoutSec = this.options.getResponseTimeout?.() ?? 60;
-    const timeoutSec = this.options.clientCache.hasKey(key) ? baseTimeoutSec : baseTimeoutSec * 2;
+    const timeoutSec =
+      (this.options.clientCache.hasKey(key) ? baseTimeoutSec : baseTimeoutSec * 2) * timeoutScale;
     const timeoutMs = timeoutSec * 1000;
     let timeoutId: ReturnType<typeof setTimeout>;
     const timeoutPromise = new Promise<never>((_, reject) => {
@@ -1808,6 +1890,283 @@ export class NativeBackend {
       },
       progress
     );
+  }
+
+  async backupToFile(
+    systemId: SystemId,
+    resources: string[],
+    localFile: string,
+    options: CreateBackupOptions = {},
+    userId?: string,
+    progress?: BackendProgressCallback
+  ): Promise<BackupToFileResult> {
+    return this.withNativeClient(
+      systemId,
+      userId,
+      async client => {
+        progress?.('Running the DFSMSdss backup job');
+        const response = await BackupUtils.backupToFile(client, resources, localFile, {
+          ...options,
+          progressCallback: percentProgress(progress, 'Downloading the archive'),
+        });
+        const { size } = await fs.promises.stat(localFile);
+        return { resourceCount: response.resourceCount, bytesWritten: size };
+      },
+      progress,
+      {
+        operation: 'backupToFile',
+        params: { resources },
+        timeoutScale: BACKUP_TIMEOUT_SCALE,
+      }
+    );
+  }
+
+  async restoreFromFile(
+    systemId: SystemId,
+    localFile: string,
+    options: RestoreBackupOptions = {},
+    userId?: string,
+    progress?: BackendProgressCallback
+  ): Promise<RestoreFromFileResult> {
+    const { size } = await fs.promises.stat(localFile);
+    return this.withNativeClient(
+      systemId,
+      userId,
+      async client => {
+        const response = await BackupUtils.restoreFromFile(client, localFile, {
+          ...options,
+          progressCallback: percentProgress(progress, 'Uploading the archive'),
+        });
+        return { resourceCount: response.resourceCount, bytesRead: size };
+      },
+      progress,
+      {
+        operation: 'restoreFromFile',
+        params: { rename: options.rename, replace: options.replace },
+        timeoutScale: BACKUP_TIMEOUT_SCALE,
+      }
+    );
+  }
+
+  async transferResources(
+    sourceSystemId: SystemId,
+    targetSystemId: SystemId,
+    resources: string[],
+    options: TransferResourcesOptions = {},
+    progress?: BackendProgressCallback
+  ): Promise<TransferResourcesResult> {
+    const { sourceUserId, targetUserId } = options;
+    const sourceSpec = this.options.getSpec(sourceSystemId, sourceUserId);
+    const targetSpec = this.options.getSpec(targetSystemId, targetUserId);
+    if (!sourceSpec || !targetSpec) {
+      const missing = sourceSpec ? targetSystemId : sourceSystemId;
+      throw new Error(`No connection spec for system "${missing}"`);
+    }
+    const sourceKey = cacheKey(sourceSpec);
+    const targetKey = cacheKey(targetSpec);
+    const context: NativeOperationContext = {
+      operation: 'transferResources',
+      params: { resources, targetSystemId },
+      timeoutScale: BACKUP_TIMEOUT_SCALE,
+    };
+    // The operation timeout rejects the call but does not stop the transfer function.
+    // The flag stops the transfer before the restore and before each delete after the call ends.
+    const state: TransferState = { stopped: false };
+    const run = (source: ZSshClient, target: ZSshClient): Promise<TransferResourcesResult> =>
+      this.runTransfer(source, target, resources, options, state, progress);
+
+    try {
+      if (sourceKey === targetKey) {
+        // One connection: a second lock on the same connection would never be released
+        return await this.withNativeClient(
+          sourceSystemId,
+          sourceUserId,
+          client =>
+            run(client, client).catch((err: unknown) => {
+              throw err instanceof TransferSideError ? err.cause : err;
+            }),
+          progress,
+          context
+        );
+      }
+
+      // Take the two connection locks in a fixed order. Two transfers in opposite directions then cannot block each other.
+      const sourceFirst = sourceKey < targetKey;
+      const outerSide: TransferSide = sourceFirst ? 'source' : 'target';
+      const [outerId, outerUser, innerId, innerUser] = sourceFirst
+        ? [sourceSystemId, sourceUserId, targetSystemId, targetUserId]
+        : [targetSystemId, targetUserId, sourceSystemId, sourceUserId];
+      // Each connection has an error handler that can reset its credentials or its connection.
+      // An error must go only to the handler of the connection that caused the error.
+      const outcome = await this.withNativeClient(
+        outerId,
+        outerUser,
+        async (outer): Promise<Outcome<TransferResourcesResult>> => {
+          let inner: Outcome<TransferResourcesResult>;
+          try {
+            inner = await this.withNativeClient(
+              innerId,
+              innerUser,
+              async (innerClient): Promise<Outcome<TransferResourcesResult>> => {
+                try {
+                  const value = await (sourceFirst
+                    ? run(outer, innerClient)
+                    : run(innerClient, outer));
+                  return { ok: true, value };
+                } catch (err) {
+                  if (!(err instanceof TransferSideError)) throw err;
+                  if (err.side === outerSide) {
+                    // Keep this error away from the handler of the inner connection
+                    return { ok: false, error: err.cause };
+                  }
+                  throw err.cause;
+                }
+              },
+              progress,
+              context
+            );
+          } catch (error) {
+            // The handler of the inner connection already handled this error
+            return { ok: false, error };
+          }
+          if (!inner.ok) {
+            // The outer connection caused this error. Let the handler of the outer connection handle it.
+            throw inner.error;
+          }
+          return inner;
+        },
+        progress,
+        context
+      );
+      if (!outcome.ok) {
+        throw outcome.error;
+      }
+      return outcome.value;
+    } finally {
+      state.stopped = true;
+    }
+  }
+
+  /**
+   * Backs up the resources on the source system, sends the archive to the target system as a stream, and restores it.
+   * The temporary archives on the two systems are always deleted.
+   * Throws a {@link TransferSideError} that names the system that caused the error.
+   */
+  private async runTransfer(
+    source: ZSshClient,
+    target: ZSshClient,
+    resources: string[],
+    options: TransferResourcesOptions,
+    state: TransferState,
+    progress?: BackendProgressCallback
+  ): Promise<TransferResourcesResult> {
+    const sameConnection = source === target;
+    const sourceFile = tempArchivePath();
+    const targetFile = sameConnection ? sourceFile : tempArchivePath();
+    const onSide = <T>(side: TransferSide, promise: Promise<T>): Promise<T> =>
+      promise.catch((err: unknown) => {
+        throw new TransferSideError(side, err);
+      });
+    const checkNotStopped = (): void => {
+      if (state.stopped) {
+        throw new TransferSideError('source', new Error('The transfer was stopped.'));
+      }
+    };
+    let archiveCount: number;
+    let restoredCount: number;
+    try {
+      progress?.('Running the DFSMSdss backup job on the source system');
+      const archive = await onSide(
+        'source',
+        source.backup.create({ resources, file: sourceFile, ...options.backup })
+      );
+      archiveCount = archive.resourceCount;
+      if (!sameConnection) {
+        // Create the file first so that only its owner can read the archive
+        await onSide('target', target.uss.createFile({ fspath: targetFile, permissions: '600' }));
+        const pipe = new PassThrough();
+        // If one side fails, the other side must not wait for data. Report the first error:
+        // the error of the other side is only the result of the closed stream.
+        let firstError: TransferSideError | undefined;
+        const stopOnError = (side: TransferSide) => (err: Error) => {
+          firstError ??= new TransferSideError(side, err);
+          pipe.destroy(err);
+        };
+        await Promise.all([
+          source.uss
+            .readFile(
+              { fspath: archive.file, encoding: 'binary', stream: () => pipe },
+              percentProgress(progress, 'Sending the archive to the target system')
+            )
+            .catch(stopOnError('source')),
+          target.uss
+            .writeFile({ fspath: targetFile, encoding: 'binary', stream: () => pipe })
+            .catch(stopOnError('target')),
+        ]);
+        if (firstError) {
+          throw firstError;
+        }
+      }
+      checkNotStopped();
+      progress?.('Running the DFSMSdss restore job on the target system');
+      const restored = await onSide(
+        'target',
+        target.backup.restore({ file: targetFile, ...options.restore })
+      );
+      restoredCount = restored.resourceCount;
+    } finally {
+      // The file does not exist if the operation failed before the server created it
+      await source.uss.deleteFile({ fspath: sourceFile }).catch(() => undefined);
+      if (!sameConnection) {
+        await target.uss.deleteFile({ fspath: targetFile }).catch(() => undefined);
+      }
+    }
+
+    const deleted: string[] = [];
+    const deleteErrors: { resource: string; message: string }[] = [];
+    if (options.deleteSource) {
+      // Delete only when the target system restored all the resources of the archive
+      const complete = restoredCount === archiveCount && archiveCount >= resources.length;
+      progress?.('Deleting the resources from the source system');
+      for (const resource of resources) {
+        if (!complete) {
+          deleteErrors.push({
+            resource,
+            message: `Not deleted: the archive has ${archiveCount} resource(s) and the target system restored ${restoredCount}.`,
+          });
+          continue;
+        }
+        try {
+          checkNotStopped();
+          await this.deleteTransferredResource(source, resource);
+          deleted.push(resource);
+        } catch (err) {
+          const cause = err instanceof TransferSideError ? err.cause : err;
+          deleteErrors.push({
+            resource,
+            message: cause instanceof Error ? cause.message : String(cause),
+          });
+        }
+      }
+    }
+    return { resourceCount: restoredCount, deleted, deleteErrors };
+  }
+
+  /** Deletes one USS path, VSAM cluster, or other data set after a move. */
+  private async deleteTransferredResource(client: ZSshClient, resource: string): Promise<void> {
+    if (resource.startsWith('/')) {
+      await client.uss.deleteFile({ fspath: resource, recursive: true });
+      return;
+    }
+    const listed = await client.ds.listDatasets({ pattern: resource, attributes: true });
+    const entry = (listed.items ?? []).find(
+      item => item.name.trim().toUpperCase() === resource.toUpperCase()
+    );
+    if (entry?.dsorg?.trim() === 'VS') {
+      await client.ds.deleteVsam({ dsname: resource });
+    } else {
+      await client.ds.deleteDataset({ dsname: resource });
+    }
   }
 
   async listApfLibraries(

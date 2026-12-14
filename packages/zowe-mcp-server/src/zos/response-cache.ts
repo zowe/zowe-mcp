@@ -67,6 +67,12 @@ export interface ResponseCache {
    * Deletes all cache keys that were registered under the given scope.
    */
   invalidateScope(scopeKey: string): void;
+
+  /**
+   * Deletes all cache keys that were registered under a scope that starts with the given prefix.
+   * Use it when an operation changes resources whose names are not known.
+   */
+  invalidateScopePrefix(scopePrefix: string): void;
 }
 
 /**
@@ -136,6 +142,14 @@ export function createResponseCache(options?: ResponseCacheOptions): ResponseCac
       set(key, value, scopes);
     },
 
+    invalidateScopePrefix(scopePrefix: string): void {
+      for (const scopeKey of [...scopeToKeys.keys()]) {
+        if (scopeKey.startsWith(scopePrefix)) {
+          this.invalidateScope(scopeKey);
+        }
+      }
+    },
+
     invalidateScope(scopeKey: string): void {
       const keys = scopeToKeys.get(scopeKey);
       if (!keys) return;
@@ -176,6 +190,11 @@ export function buildCacheKey(prefix: string, params: Record<string, string | un
 // --- Scope builders for invalidation ---
 
 /** Scope for all listDatasets keys for a system. */
+/** Prefix of all scopes of one system: the system scope, and the data set and member scopes. */
+export function buildScopePrefixesForSystem(systemId: string): string[] {
+  return [`system:${systemId}`, `dsn:${systemId}:`, `member:${systemId}:`];
+}
+
 export function buildScopeSystem(systemId: string): string {
   return `system:${systemId}`;
 }

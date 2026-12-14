@@ -4,7 +4,7 @@
 
 > Auto-generated from the MCP server (v0.11.0-dev). Do not edit manually — run `npx @zowe/mcp-server generate-docs` to regenerate.
 
-This document describes all [Context](#context), [Data Sets](#data-sets), [USS](#uss), [TSO](#tso), [System Information](#system-information), [Certificates](#certificates), [Jobs](#jobs), [Local Files](#local-files), [Other](#other), [db2 CLI Plugin Tools](#db2-cli-plugin-tools), [Tool Reference](#tool-reference), [Capability Tiers](#capability-tiers), [Prompts](#prompts), [Resource Templates](#resource-templates) provided by the Zowe MCP Server.
+This document describes all [Context](#context), [Data Sets](#data-sets), [USS](#uss), [TSO](#tso), [System Information](#system-information), [Certificates](#certificates), [Jobs](#jobs), [Local Files](#local-files), [Backup and Restore](#backup-and-restore), [Other](#other), [db2 CLI Plugin Tools](#db2-cli-plugin-tools), [Tool Reference](#tool-reference), [Capability Tiers](#capability-tiers), [Prompts](#prompts), [Resource Templates](#resource-templates) provided by the Zowe MCP Server.
 
 ## Context
 
@@ -150,6 +150,19 @@ Transfer files between z/OS (data sets and USS paths) and the local workspace.
 | 4 | [`uploadFileToUssFile`](#uploadfiletoussfile)     | Upload a UTF-8 workspace file to a z/OS USS path                                             |
 | 5 | [`downloadJobFileToFile`](#downloadjobfiletofile) | Download one job spool file from z/OS to a local workspace file as UTF-8 text                |
 
+## Backup and Restore
+
+The server provides **4** tools.
+
+Back up and restore data sets (VSAM clusters included) and USS paths with DFSMSdss, and copy or move them between z/OS systems.
+
+| # | Tool                                                          | Description                                                                                                                     |
+|---|---------------------------------------------------------------|---------------------------------------------------------------------------------------------------------------------------------|
+| 1 | [`backupToFile`](#backuptofile)                               | Back up data sets (VSAM clusters included) and USS files or directories from z/OS to one local archive file under the workspace |
+| 2 | [`restoreFromBackupFile`](#restorefrombackupfile)             | Restore the data sets (VSAM clusters included) and USS files or directories of a local archive file to z/OS                     |
+| 3 | [`copyResourcesBetweenSystems`](#copyresourcesbetweensystems) | Copy data sets (VSAM clusters included) and USS files or directories from one z/OS system (LPAR) to a different z/OS system     |
+| 4 | [`moveResourcesBetweenSystems`](#moveresourcesbetweensystems) | Move data sets (VSAM clusters included) and USS files or directories from one z/OS system (LPAR) to a different z/OS system     |
+
 ## Other
 
 The server provides **2** tools.
@@ -241,7 +254,8 @@ Return the Zowe MCP server info (version, backend, components) and the current s
       "jobs",
       "system",
       "certificates",
-      "local-files"
+      "local-files",
+      "backup"
     ],
     "backend": "mock",
     "maxEffectLevel": "execute"
@@ -3950,6 +3964,146 @@ Download one job spool file from z/OS to a local workspace file as UTF-8 text. U
 
 ---
 
+### `backupToFile`
+
+> Destructive
+
+Back up data sets (VSAM clusters included) and USS files or directories from z/OS to one local archive file under the workspace. The z/OS server runs a DFSMSdss batch job, so the archive keeps the data set attributes and the VSAM definition. Use restoreFromBackupFile to restore the archive on the same system or on a different system. Use copyResourcesBetweenSystems when no local copy is necessary. This tool is not related to HSM: restoreDataset recalls a migrated data set.
+
+#### Parameters
+
+| Parameter        | Type       | Required | Description                                                                                                                                                                                                                                                                                                         |
+|------------------|------------|----------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `resources`      | `string`[] | Yes      | Resources to process. Each item is a fully qualified data set name (sequential, PDS, PDS/E, or VSAM cluster), a DFSMSdss data set filter with * or % (USER.TEST.**), or a USS file or directory path.                                                                                                               |
+| `localPath`      | `string`   | Yes      | Destination archive path (for example backups/vsam.pax): absolute, or relative to the first workspace root. Parent directories are created automatically if missing.                                                                                                                                                |
+| `system`         | `string`   | No       | Optional. Target z/OS system (a host, or user@host when several connections exist). Omit it to use the active/default connection — you do not need to select or set a system first, and you should still call the tool when no system has been chosen yet. Specify it only to target a different configured system. |
+| `overwrite`      | `boolean`  | No       | Allow overwriting an existing local file (default false).                                                                                                                                                                                                                                                           |
+| `volume`         | `string`   | No       | Volume serial for the work data sets. Omit it to let the system select the volume.                                                                                                                                                                                                                                  |
+| `jobCard`        | `string`   | No       | JOB statement for the DFSMSdss batch job. Omit it to use the job card that is configured for the connection, or the default JOB statement of the z/OS server.                                                                                                                                                       |
+| `primarySpace`   | `integer`  | No       | Primary space, in cylinders, of the work data sets for each data set resource (default 20). Increase it for a large data set.                                                                                                                                                                                       |
+| `secondarySpace` | `integer`  | No       | Secondary space, in cylinders, of the work data sets for each data set resource (default 20). Increase it for a large data set.                                                                                                                                                                                     |
+
+<a id="backuptofile-output-schema"></a>
+
+#### Output Schema
+
+| Field                    | Type       | Required | Description                                                                                                   |
+|--------------------------|------------|----------|---------------------------------------------------------------------------------------------------------------|
+| `_context`               | `object`   | Yes      | Context for backup archive tools. *(same as [`downloadDatasetToFile`](#downloaddatasettofile-output-schema))* |
+| `data`                   | `object`   | Yes      |                                                                                                               |
+| &ensp;├─ `resources`     | `string`[] | Yes      | Resolved data set names, data set filters, and USS paths that were backed up.                                 |
+| &ensp;├─ `resourceCount` | `integer`  | Yes      | Number of resources in the archive.                                                                           |
+| &ensp;└─ `bytesWritten`  | `number`   | Yes      | Size of the local archive in bytes.                                                                           |
+
+---
+
+### `restoreFromBackupFile`
+
+> Destructive
+
+Restore the data sets (VSAM clusters included) and USS files or directories of a local archive file to z/OS. The archive must come from backupToFile. The target system can be different from the system of the backup. Resources keep their original names unless rename gives new names. Restore only an archive from a source that you trust. This tool is not related to HSM: restoreDataset recalls a migrated data set.
+
+#### Parameters
+
+| Parameter   | Type       | Required | Description                                                                                                                                                                                                                                                                                                                                                                                                                 |
+|-------------|------------|----------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `localPath` | `string`   | Yes      | Archive file path: absolute, or relative to the first workspace root when using roots/fallback.                                                                                                                                                                                                                                                                                                                             |
+| `system`    | `string`   | No       | Optional. Target z/OS system (a host, or user@host when several connections exist). Omit it to use the active/default connection — you do not need to select or set a system first, and you should still call the tool when no system has been chosen yet. Specify it only to target a different configured system.                                                                                                         |
+| `rename`    | `string`[] | No       | New names for the restored resources. Each item is OLD=NEW. For data sets, OLD and NEW are data set names or DFSMSdss filters (USER.VSAM.KSDS=USER.VSAM.KSDS2). For a VSAM cluster, add one rule for the cluster and one rule for each component (USER.VSAM.KSDS.**=USER.VSAM.KSDS2.**) when the components must have new names. For USS, OLD and NEW are absolute paths, and the rule also applies to the paths below OLD. |
+| `replace`   | `boolean`  | No       | Replace resources that already exist on the target system (default false). When false, the restore stops at the first resource that exists.                                                                                                                                                                                                                                                                                 |
+| `catalog`   | `string`   | No       | Catalog for the restored data sets. Omit it to use the standard order of search of the system.                                                                                                                                                                                                                                                                                                                              |
+| `volume`    | `string`   | No       | Volume serial for the restored data sets and the work data sets. Omit it to let the system select the volume.                                                                                                                                                                                                                                                                                                               |
+| `jobCard`   | `string`   | No       | JOB statement for the DFSMSdss batch job. Omit it to use the job card that is configured for the connection, or the default JOB statement of the z/OS server.                                                                                                                                                                                                                                                               |
+
+<a id="restorefrombackupfile-output-schema"></a>
+
+#### Output Schema
+
+| Field                    | Type       | Required | Description                                                                                                   |
+|--------------------------|------------|----------|---------------------------------------------------------------------------------------------------------------|
+| `_context`               | `object`   | Yes      | Context for backup archive tools. *(same as [`downloadDatasetToFile`](#downloaddatasettofile-output-schema))* |
+| `data`                   | `object`   | Yes      |                                                                                                               |
+| &ensp;├─ `resourceCount` | `integer`  | Yes      | Number of resources that were restored.                                                                       |
+| &ensp;├─ `bytesRead`     | `number`   | Yes      | Size of the local archive in bytes.                                                                           |
+| &ensp;└─ `rename`        | `string`[] | No       | Resolved OLD=NEW rename rules.                                                                                |
+
+---
+
+### `copyResourcesBetweenSystems`
+
+> Destructive
+
+Copy data sets (VSAM clusters included) and USS files or directories from one z/OS system (LPAR) to a different z/OS system. The source system runs a DFSMSdss backup job, the archive goes to the target system as a stream with no local file, and the target system runs a DFSMSdss restore job. Resources keep their original names unless rename gives new names. With rename, the target system can be the source system, which copies a VSAM cluster to a new name. Use copyDataset for a copy of a sequential or partitioned data set on one system.
+
+#### Parameters
+
+| Parameter        | Type       | Required | Description                                                                                                                                                                                                                                                                                                                                                                                                                 |
+|------------------|------------|----------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `resources`      | `string`[] | Yes      | Resources to process. Each item is a fully qualified data set name (sequential, PDS, PDS/E, or VSAM cluster), a DFSMSdss data set filter with * or % (USER.TEST.**), or a USS file or directory path.                                                                                                                                                                                                                       |
+| `targetSystem`   | `string`   | Yes      | z/OS system that receives the resources (a host, or user@host when several connections exist). It can be the source system when rename gives new names.                                                                                                                                                                                                                                                                     |
+| `sourceSystem`   | `string`   | No       | z/OS system that has the resources (a host, or user@host when several connections exist). Omit it to use the active/default connection.                                                                                                                                                                                                                                                                                     |
+| `rename`         | `string`[] | No       | New names for the restored resources. Each item is OLD=NEW. For data sets, OLD and NEW are data set names or DFSMSdss filters (USER.VSAM.KSDS=USER.VSAM.KSDS2). For a VSAM cluster, add one rule for the cluster and one rule for each component (USER.VSAM.KSDS.**=USER.VSAM.KSDS2.**) when the components must have new names. For USS, OLD and NEW are absolute paths, and the rule also applies to the paths below OLD. |
+| `replace`        | `boolean`  | No       | Replace resources that already exist on the target system (default false). When false, the restore stops at the first resource that exists.                                                                                                                                                                                                                                                                                 |
+| `catalog`        | `string`   | No       | Catalog for the restored data sets. Omit it to use the standard order of search of the system.                                                                                                                                                                                                                                                                                                                              |
+| `targetVolume`   | `string`   | No       | Volume serial on the target system for the restored data sets. Omit it to let the system select the volume.                                                                                                                                                                                                                                                                                                                 |
+| `sourceVolume`   | `string`   | No       | Volume serial on the source system for the work data sets. Omit it to let the system select the volume.                                                                                                                                                                                                                                                                                                                     |
+| `jobCard`        | `string`   | No       | JOB statement for the DFSMSdss batch job. Omit it to use the job card that is configured for the connection, or the default JOB statement of the z/OS server. The value applies to the two systems.                                                                                                                                                                                                                         |
+| `primarySpace`   | `integer`  | No       | Primary space, in cylinders, of the work data sets for each data set resource (default 20). Increase it for a large data set.                                                                                                                                                                                                                                                                                               |
+| `secondarySpace` | `integer`  | No       | Secondary space, in cylinders, of the work data sets for each data set resource (default 20). Increase it for a large data set.                                                                                                                                                                                                                                                                                             |
+
+<a id="copyresourcesbetweensystems-output-schema"></a>
+
+#### Output Schema
+
+| Field                    | Type       | Required | Description                                                                               |
+|--------------------------|------------|----------|-------------------------------------------------------------------------------------------|
+| `_context`               | `object`   | Yes      | Resolution context: target z/OS system. *(same as [`queryTso`](#querytso-output-schema))* |
+| `messages`               | `string`[] | No       |                                                                                           |
+| `data`                   | `object`   | Yes      |                                                                                           |
+| &ensp;├─ `sourceSystem`  | `string`   | Yes      | z/OS system that had the resources.                                                       |
+| &ensp;├─ `targetSystem`  | `string`   | Yes      | z/OS system that received the resources.                                                  |
+| &ensp;├─ `resources`     | `string`[] | Yes      | Resolved data set names, data set filters, and USS paths that were transferred.           |
+| &ensp;├─ `resourceCount` | `integer`  | Yes      | Number of resources that were restored on the target system.                              |
+| &ensp;├─ `rename`        | `string`[] | No       | Resolved OLD=NEW rename rules.                                                            |
+| &ensp;├─ `deleted`       | `string`[] | No       | Resources that were deleted from the source system (move only).                           |
+| &ensp;└─ `deleteErrors`  | `object`[] | No       | Resources that were copied but could not be deleted from the source system (move only).   |
+
+---
+
+### `moveResourcesBetweenSystems`
+
+> Destructive
+
+Move data sets (VSAM clusters included) and USS files or directories from one z/OS system (LPAR) to a different z/OS system. The tool copies the resources as copyResourcesBetweenSystems does. After the restore of all resources completes, the tool deletes the resources from the source system. Each resource must be a full name: a data set filter is not allowed. Do not use this tool when the two connections reach the same catalog or the same file system: the delete would then remove the restored resource.
+
+#### Parameters
+
+| Parameter        | Type       | Required | Description                                                                                                                                                                                                                                                                                                                                                                                                                 |
+|------------------|------------|----------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `resources`      | `string`[] | Yes      | Resources to process. Each item is a fully qualified data set name (sequential, PDS, PDS/E, or VSAM cluster), a DFSMSdss data set filter with * or % (USER.TEST.**), or a USS file or directory path.                                                                                                                                                                                                                       |
+| `targetSystem`   | `string`   | Yes      | z/OS system that receives the resources (a host, or user@host when several connections exist). It can be the source system when rename gives new names.                                                                                                                                                                                                                                                                     |
+| `sourceSystem`   | `string`   | No       | z/OS system that has the resources (a host, or user@host when several connections exist). Omit it to use the active/default connection.                                                                                                                                                                                                                                                                                     |
+| `rename`         | `string`[] | No       | New names for the restored resources. Each item is OLD=NEW. For data sets, OLD and NEW are data set names or DFSMSdss filters (USER.VSAM.KSDS=USER.VSAM.KSDS2). For a VSAM cluster, add one rule for the cluster and one rule for each component (USER.VSAM.KSDS.**=USER.VSAM.KSDS2.**) when the components must have new names. For USS, OLD and NEW are absolute paths, and the rule also applies to the paths below OLD. |
+| `replace`        | `boolean`  | No       | Replace resources that already exist on the target system (default false). When false, the restore stops at the first resource that exists.                                                                                                                                                                                                                                                                                 |
+| `catalog`        | `string`   | No       | Catalog for the restored data sets. Omit it to use the standard order of search of the system.                                                                                                                                                                                                                                                                                                                              |
+| `targetVolume`   | `string`   | No       | Volume serial on the target system for the restored data sets. Omit it to let the system select the volume.                                                                                                                                                                                                                                                                                                                 |
+| `sourceVolume`   | `string`   | No       | Volume serial on the source system for the work data sets. Omit it to let the system select the volume.                                                                                                                                                                                                                                                                                                                     |
+| `jobCard`        | `string`   | No       | JOB statement for the DFSMSdss batch job. Omit it to use the job card that is configured for the connection, or the default JOB statement of the z/OS server. The value applies to the two systems.                                                                                                                                                                                                                         |
+| `primarySpace`   | `integer`  | No       | Primary space, in cylinders, of the work data sets for each data set resource (default 20). Increase it for a large data set.                                                                                                                                                                                                                                                                                               |
+| `secondarySpace` | `integer`  | No       | Secondary space, in cylinders, of the work data sets for each data set resource (default 20). Increase it for a large data set.                                                                                                                                                                                                                                                                                             |
+
+<a id="moveresourcesbetweensystems-output-schema"></a>
+
+#### Output Schema
+
+| Field      | Type       | Required | Description                                                                               |
+|------------|------------|----------|-------------------------------------------------------------------------------------------|
+| `_context` | `object`   | Yes      | Resolution context: target z/OS system. *(same as [`queryTso`](#querytso-output-schema))* |
+| `messages` | `string`[] | No       |                                                                                           |
+| `data`     | `object`   | Yes      | *(same as [`copyResourcesBetweenSystems`](#copyresourcesbetweensystems-output-schema))*   |
+
+---
+
 ### `removeZosConnection`
 
 > Read-only
@@ -4249,18 +4403,22 @@ Adds tools that delete or cancel resources.
 
 Adds tools that execute commands and submit jobs. Full access to all operations.
 
-**79** tools available (8 new at this tier).
+**83** tools available (12 new at this tier).
 
-| Tool                                            | Effect Level |
-|-------------------------------------------------|--------------|
-| [`runSafeUssCommand`](#runsafeusscommand)       | execute      |
-| [`runSafeTsoCommand`](#runsafetsocommand)       | execute      |
-| [`submitJob`](#submitjob)                       | execute      |
-| [`submitJobFromDataset`](#submitjobfromdataset) | execute      |
-| [`submitJobFromUss`](#submitjobfromuss)         | execute      |
-| [`runConsoleCommand`](#runconsolecommand)       | execute      |
-| [`db2ExecuteSql`](#db2executesql)               | execute      |
-| [`db2CallProcedure`](#db2callprocedure)         | execute      |
+| Tool                                                          | Effect Level |
+|---------------------------------------------------------------|--------------|
+| [`runSafeUssCommand`](#runsafeusscommand)                     | execute      |
+| [`runSafeTsoCommand`](#runsafetsocommand)                     | execute      |
+| [`submitJob`](#submitjob)                                     | execute      |
+| [`submitJobFromDataset`](#submitjobfromdataset)               | execute      |
+| [`submitJobFromUss`](#submitjobfromuss)                       | execute      |
+| [`backupToFile`](#backuptofile)                               | execute      |
+| [`restoreFromBackupFile`](#restorefrombackupfile)             | execute      |
+| [`copyResourcesBetweenSystems`](#copyresourcesbetweensystems) | execute      |
+| [`moveResourcesBetweenSystems`](#moveresourcesbetweensystems) | execute      |
+| [`runConsoleCommand`](#runconsolecommand)                     | execute      |
+| [`db2ExecuteSql`](#db2executesql)                             | execute      |
+| [`db2CallProcedure`](#db2callprocedure)                       | execute      |
 
 ## Prompts
 

@@ -226,7 +226,7 @@ jobs:
       - name: Upload ESLint SARIF
         # security-events:write is unavailable to fork-PR tokens — skip there.
         if: ${{ !cancelled() && steps.filter-sarif.outcome == 'success' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) }}
-        uses: github/codeql-action/upload-sarif@v4.39.3
+        uses: github/codeql-action/upload-sarif@v4.39.5
         with:
           sarif_file: eslint-results.sarif
           category: eslint
@@ -341,8 +341,9 @@ jobs:
 
       # Airgapped-install test: installs the freshly packed tarball with an
       # empty npm cache, an invalid registry, and a 5ms network timeout, then
-      # smoke-runs the binary — proves the tarball is fully self-contained.
-      - name: Test airgapped install (packed tarball)
+      # smoke-runs the binary, then exercises its native backend over SSH
+      # against the loopback mock z/OS host using the same isolated install.
+      - name: Test airgapped install and native stdio (packed tarball)
         run: npm run test:airgap
 
       - name: Upload npm package tarball

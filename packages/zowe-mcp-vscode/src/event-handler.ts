@@ -182,7 +182,8 @@ async function resolveProfileForZoweEditor(
  * and the fields present differ by backend (z/OSMF: `MYJOB.JOB00123.JES2.JESMSGLG.2`; Zowe Remote
  * SSH: `JES2.JESMSGLG.2`), but the name always ends in `.<id>`.
  *
- * Any other URI is returned unchanged. Throws `FileNotFound` when the job has no such spool file.
+ * Any other URI is returned unchanged. Throws `FileNotFound` when the job has no such spool file,
+ * and passes on any other error from Explorer's read (for example a sign-in failure).
  */
 async function resolveJobSpoolUri(uri: vscode.Uri): Promise<vscode.Uri> {
   const segments = uri.path.split('/').filter(Boolean);
@@ -192,8 +193,10 @@ async function resolveJobSpoolUri(uri: vscode.Uri): Promise<vscode.Uri> {
   try {
     // Explorer creates the job and spool entries on a read, not on a stat or a directory listing.
     await vscode.workspace.fs.readFile(uri);
-  } catch {
-    // Expected: the numeric name itself never matches an entry.
+  } catch (err) {
+    // Expected: the numeric name itself never matches an entry. Any other error (sign-in,
+    // connection) means the entries were never created, so it is the cause to report.
+    if (!(err instanceof vscode.FileSystemError) || err.code !== 'FileNotFound') throw err;
   }
   const entries = await vscode.workspace.fs.readDirectory(jobUri);
   const match = entries.find(([name]) => name === id || name.endsWith(`.${id}`));

@@ -24,13 +24,19 @@ import type { ExplorerProfileApi } from '../zowe-profile';
  *   requested name is not one of them.
  * - Spool entries are named by Explorer (`jobname.jobid.stepname.ddname.id` with z/OSMF,
  *   `stepname.ddname.id` with Zowe Remote SSH), never by the bare numeric ID.
+ *
+ * Jobs listed in `unavailableJobIds` fail every read with `Unavailable`, as Explorer does when
+ * sign-in or the connection fails.
  */
 class FakeJobFs implements vscode.FileSystemProvider {
   private readonly changes = new vscode.EventEmitter<vscode.FileChangeEvent[]>();
   private readonly loadedJobs = new Map<string, string[]>();
   public readonly onDidChangeFile = this.changes.event;
 
-  public constructor(private readonly spoolNamesByJobId: Record<string, string[]>) {}
+  public constructor(
+    private readonly spoolNamesByJobId: Record<string, string[]>,
+    private readonly unavailableJobIds: ReadonlySet<string> = new Set()
+  ) {}
 
   public dispose(): void {
     this.changes.dispose();
@@ -64,6 +70,9 @@ class FakeJobFs implements vscode.FileSystemProvider {
 
   public readFile(uri: vscode.Uri): Uint8Array {
     const { jobId, spoolName } = FakeJobFs.split(uri);
+    if (jobId !== undefined && this.unavailableJobIds.has(jobId)) {
+      throw vscode.FileSystemError.Unavailable(`Sign-in failed for ${jobId}`);
+    }
     const onHost = jobId === undefined ? undefined : this.spoolNamesByJobId[jobId];
     if (jobId === undefined || spoolName === undefined || onHost === undefined) {
       throw vscode.FileSystemError.FileNotFound(uri);
@@ -115,15 +124,19 @@ suite('Open job spool file in editor', () => {
         ? ({ activate: () => Promise.resolve(api) } as unknown as vscode.Extension<T>)
         : getExtension<T>(id);
 
-    const jobs = new FakeJobFs({
-      // z/OSMF naming
-      JOB00123: ['MYJOB.JOB00123.JES2.JESMSGLG.2', 'MYJOB.JOB00123.STEP1.SYSOUT.102'],
-      // Zowe Remote SSH naming
-      JOB00456: ['STEP1.SYSOUT.102', 'JES2.JESMSGLG.2', 'JES2.JESJCL.3'],
-      JOB00789: ['MYJOB.JOB00789.JES2.JESMSGLG.2'],
-      // national characters are valid in job and step names
-      JOB00321: ['PAY$ROLL.JOB00321.STEP#1.SYSOUT.104'],
-    });
+    const jobs = new FakeJobFs(
+      {
+        // z/OSMF naming
+        JOB00123: ['MYJOB.JOB00123.JES2.JESMSGLG.2', 'MYJOB.JOB00123.STEP1.SYSOUT.102'],
+        // Zowe Remote SSH naming
+        JOB00456: ['STEP1.SYSOUT.102', 'JES2.JESMSGLG.2', 'JES2.JESJCL.3'],
+        JOB00789: ['MYJOB.JOB00789.JES2.JESMSGLG.2'],
+        // national characters are valid in job and step names
+        JOB00321: ['PAY$ROLL.JOB00321.STEP#1.SYSOUT.104'],
+        JOB09999: ['MYJOB.JOB09999.JES2.JESMSGLG.2'],
+      },
+      new Set(['JOB09999'])
+    );
     log = vscode.window.createOutputChannel('Job spool editor test', { log: true });
     disposables = [
       jobs,
@@ -204,5 +217,11 @@ suite('Open job spool file in editor', () => {
     const result = await openSpool('JOB00789', 999);
     assert.equal(result.opened, undefined);
     assert.match(result.error ?? '', /^Could not open in Zowe Explorer: /);
+  });
+
+  test('shows the cause when Explorer cannot read the job, not only "not found"', async () => {
+    const result = await openSpool('JOB09999', 2);
+    assert.equal(result.opened, undefined);
+    assert.match(result.error ?? '', /^Could not open in Zowe Explorer: .*Sign-in failed for JOB09999/);
   });
 });

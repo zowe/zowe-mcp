@@ -134,6 +134,7 @@ module.exports = {
   packageJsonPath,
   backupPath,
   localDir,
+  nodeModulesBackupDir,
   bundleWorkspaceDep,
   npmCiProduction,
   setAsideNodeModules,

@@ -54,6 +54,7 @@ const {
   packageJsonPath,
   backupPath,
   localDir,
+  nodeModulesBackupDir,
   bundleWorkspaceDep,
   npmCiProduction,
   setAsideNodeModules,
@@ -86,6 +87,19 @@ function stripNativeArtifacts(dir) {
     }
   }
   return removed;
+}
+
+// Refuse to run over the leftovers of an interrupted pack: the backup would be
+// overwritten with the already rewritten package.json, and the development
+// node_modules would be deleted. Fail before touching anything.
+const leftovers = [backupPath, nodeModulesBackupDir].filter(p => fs.existsSync(p));
+if (leftovers.length > 0) {
+  console.error(
+    'A previous pack did not finish. Restore the working tree by hand (move the ' +
+      'backup copies back, see scripts/pack-state.cjs), then remove:\n  ' +
+      leftovers.join('\n  ')
+  );
+  process.exit(1);
 }
 
 fs.copyFileSync(packageJsonPath, backupPath);

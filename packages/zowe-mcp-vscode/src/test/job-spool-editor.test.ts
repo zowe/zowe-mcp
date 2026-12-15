@@ -222,6 +222,9 @@ suite('Open job spool file in editor', () => {
   test('shows the cause when Explorer cannot read the job, not only "not found"', async () => {
     const result = await openSpool('JOB09999', 2);
     assert.equal(result.opened, undefined);
-    assert.match(result.error ?? '', /^Could not open in Zowe Explorer: .*Sign-in failed for JOB09999/);
+    assert.match(
+      result.error ?? '',
+      /^Could not open in Zowe Explorer: .*Sign-in failed for JOB09999/
+    );
   });
 });

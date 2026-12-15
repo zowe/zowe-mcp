@@ -229,7 +229,7 @@ async function openZoweUriInEditor(
     }
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    log.warn(`${logLabel}: stat failed for ${pathDisplay}`, { message });
+    log.warn(`${logLabel}: could not load ${pathDisplay}`, { message });
     void vscode.window.showErrorMessage(`Could not open in Zowe Explorer: ${message}`);
     return;
   }

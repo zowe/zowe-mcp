@@ -18,6 +18,9 @@ packages/zowe-mcp-server/.dist-esbuild-staging/
 packages/zowe-mcp-server/.dist-tsc-backup/
 packages/zowe-mcp-server/.node_modules-dev-backup/
 packages/zowe-mcp-server/.package.json.backup
+packages/zowe-mcp-zos-saf-idp/.local/
+packages/zowe-mcp-zos-saf-idp/.node_modules-dev-backup/
+packages/zowe-mcp-zos-saf-idp/.package.json.backup
 
 # VS Code extension package
 *.vsix

@@ -17,12 +17,13 @@
  * decompresses with Node's own zlib, so the LPAR's missing `gzip` doesn't
  * matter — only shell-level `tar -xzf` is impossible there).
  *
- * Simpler than the server's variant: this package has only registry deps
- * (express, oidc-provider, ssh2 — no workspace or file: deps), so the steps
- * are: isolated `npm ci --omit=dev --ignore-scripts` against the committed
- * bundle lockfile, strip any native artifacts (ssh2's optional accelerators
- * are host-arch binaries; on z/OS ssh2 must fall back to pure JS), copy the
- * tree in, and flip bundledDependencies for the pack phase only.
+ * Steps: copy the zos-attls workspace dep into `.local/` (dist only; the
+ * native addon is built per-LPAR, never packed), isolated `npm ci
+ * --omit=dev --ignore-scripts` against the committed bundle lockfile, strip
+ * any native artifacts (ssh2's optional accelerators are host-arch binaries;
+ * on z/OS ssh2 must fall back to pure JS), move the development node_modules
+ * aside, copy the tree in, and flip bundledDependencies for the pack phase
+ * only.
  *
  * Supply-chain pinning: the bundled tree ships verbatim in the tarball that
  * is installed offline on the LPAR — inside the process that receives SAF
@@ -36,7 +37,9 @@
  *
  * and review + commit the resulting scripts/bundle.package-lock.json.
  *
- * Runs as a prepack script (before npm pack); restore-after-pack.cjs undoes it.
+ * Runs as a prepack script (before npm pack); restore-after-pack.cjs undoes it
+ * after a successful pack, the catch block below after a failure (postpack does
+ * not run then). State helpers live in pack-state.cjs.
  */
 
 const fs = require('fs');
@@ -45,17 +48,20 @@ const os = require('os');
 
 const { execSync } = require('child_process');
 
+const { dereferenceSymlinks } = require('../../../scripts/bundle-production-deps.cjs');
 const {
+  pkgDir,
+  packageJsonPath,
+  backupPath,
+  localDir,
   bundleWorkspaceDep,
-  dereferenceSymlinks,
-  installBundledNodeModules,
   npmCiProduction,
-} = require('../../../scripts/bundle-production-deps.cjs');
+  setAsideNodeModules,
+  installBundledNodeModules,
+  restorePackState,
+} = require('./pack-state.cjs');
 
-const pkgDir = path.resolve(__dirname, '..');
 const repoRoot = path.resolve(pkgDir, '..', '..');
-const packageJsonPath = path.join(pkgDir, 'package.json');
-const backupPath = path.join(pkgDir, '.package.json.backup');
 // Committed, integrity-pinned lockfile for the isolated bundle install
 // (scripts/ is not in package.json "files", so it never ships in the tarball).
 const bundleLockPath = path.join(__dirname, 'bundle.package-lock.json');
@@ -84,13 +90,13 @@ function stripNativeArtifacts(dir) {
 
 fs.copyFileSync(packageJsonPath, backupPath);
 
+let isoDir;
+let nodeModulesInstalled = false;
 try {
   // Rewrite the zos-attls workspace dep to file:.local/zos-attls (dist + a
   // minimal package.json only — the native addon is built per-LPAR, never
-  // packed), same mechanism as the server's zowe-mcp-common bundling.
+  // packed).
   bundleWorkspaceDep({
-    targetDir: pkgDir,
-    targetPackageJsonPath: packageJsonPath,
     depName: 'zos-attls',
     depSourceDir: path.join(repoRoot, 'packages', 'zos-attls'),
   });
@@ -98,14 +104,13 @@ try {
   // Isolated install outside the monorepo so npm doesn't hoist to the
   // workspace root; carry the repo .npmrc so the right registry (and
   // install-strategy=nested) applies regardless of the user's global config.
-  const isoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zowe-mcp-idp-pack-'));
+  isoDir = fs.mkdtempSync(path.join(os.tmpdir(), 'zowe-mcp-idp-pack-'));
   // Strip devDependencies from the isolated manifest: they are not installed
   // (--omit=dev) but npm still resolves them, and `@zowe/mcp-server` is a
   // workspace-only name no registry can satisfy.
   const isoPkg = JSON.parse(fs.readFileSync(packageJsonPath, 'utf-8'));
   delete isoPkg.devDependencies;
   fs.writeFileSync(path.join(isoDir, 'package.json'), JSON.stringify(isoPkg, null, 2));
-  const localDir = path.join(pkgDir, '.local');
   if (fs.existsSync(localDir)) {
     fs.cpSync(localDir, path.join(isoDir, '.local'), { recursive: true });
   }
@@ -146,14 +151,16 @@ try {
     const stripped = stripNativeArtifacts(isoNodeModules);
     console.log(`Stripped ${stripped} native artifact(s) (ssh2 falls back to pure JS).`);
 
-    installBundledNodeModules({ pkgDir, isoNodeModules, packageJsonPath });
+    setAsideNodeModules();
+    // From here node_modules is ours: a failure must remove it, not keep it.
+    nodeModulesInstalled = true;
+    installBundledNodeModules({ isoNodeModules });
     fs.rmSync(isoDir, { recursive: true, force: true });
   }
 } catch (err) {
-  if (fs.existsSync(backupPath)) {
-    fs.copyFileSync(backupPath, packageJsonPath);
-    fs.unlinkSync(backupPath);
-  }
+  // postpack does not run when prepack fails, so undo everything here.
+  restorePackState({ removeNodeModules: nodeModulesInstalled });
+  if (isoDir) fs.rmSync(isoDir, { recursive: true, force: true });
   throw err;
 }
 
@@ -162,9 +169,5 @@ try {
 // (the pack path leaves both in place for npm pack — restore-after-pack.cjs
 // undoes them).
 if (updateLock) {
-  if (fs.existsSync(backupPath)) {
-    fs.copyFileSync(backupPath, packageJsonPath);
-    fs.unlinkSync(backupPath);
-  }
-  fs.rmSync(path.join(pkgDir, '.local'), { recursive: true, force: true });
+  restorePackState({ removeNodeModules: false });
 }

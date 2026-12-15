@@ -18,6 +18,8 @@
     "start": "node dist/index.js",
     "prepack": "node scripts/bundle-for-pack.cjs",
     "postpack": "node scripts/restore-after-pack.cjs",
+    "test:airgap": "bash scripts/test-airgap-install.sh",
+    "test:airgap:build": "bash scripts/test-airgap-install.sh --build",
     "pretest": "npm run build -w @zowe/mcp-server",
     "test": "vitest run",
     "test:e2e": "npm run build -w @zowe/mcp-server && ZOWE_MCP_ZOS_IDP_E2E=1 vitest run idp-mcp-server.e2e",

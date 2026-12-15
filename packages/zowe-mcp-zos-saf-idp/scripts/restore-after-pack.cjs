@@ -13,13 +13,7 @@
  * Runs as a postpack script.
  */
 
-const path = require('path');
-const { restoreAfterPack } = require('../../../scripts/bundle-production-deps.cjs');
+const { restorePackState } = require('./pack-state.cjs');
 
-const pkgDir = path.resolve(__dirname, '..');
-restoreAfterPack({
-  pkgDir,
-  repoRoot: path.resolve(pkgDir, '..', '..'),
-  // .local holds the bundled zos-attls workspace dep (see bundle-for-pack.cjs).
-  scratchDirs: ['.local'],
-});
+restorePackState({ removeNodeModules: true });
+console.log('Postpack cleanup complete.');

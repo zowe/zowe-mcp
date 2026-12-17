@@ -213,12 +213,10 @@ Zero risk — tool stays unregistered.
 
 ## Phase 2 — zowe-mcp enablement (after Z3 merges)
 
-### Step 8 (P1, zowe-mcp): move the SDK pin
+### Step 8 (P1, zowe-mcp): update the SDK dependency
 
-- Wait for the post-Z3 nightly (or main Build artifact), then:
-  `node scripts/sdk-switch.js nightly --write-pin`
-- Commit `resources/zowex-pin.json` + `packages/zowe-mcp-server/package.json` +
-  `package-lock.json`. Note the console RPC in the pin's `note` field.
+- Select a published SDK with the console RPC using `npm run sdk:release -- <version>`.
+- Commit `packages/zowe-mcp-server/package.json` and `package-lock.json`.
 - (For pre-merge testing: `node scripts/sdk-switch.js pr <zowex-pr#>`.)
 
 ### Step 9 (M3, zowe-mcp): enable the tool

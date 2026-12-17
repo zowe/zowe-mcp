@@ -54,26 +54,24 @@ npm run dev -w packages/zowe-mcp-vscode
 
 ## Zowe Remote SSH SDK
 
-The npm package is **`zowex-sdk`** (Zowe Remote SSH SDK). Nightly builds are
-under Artifactory `org/zowe/zowex/SDK/Nightly`.
-
-The server depends on the
-[Zowe Remote SSH](https://github.com/zowe/zowex) SDK for
-connecting to z/OS over SSH. Use the scripts below to fetch the `zowex-sdk`
-tarball (Zowe Artifactory or in-repo fallback).
+The native backend uses [Zowe Remote SSH](https://github.com/zowe/zowex).
+`npm ci` installs **`@zowe/zowex-for-zowe-sdk`** from Zowe Artifactory.
+The server manifest specifies an exact release and `package-lock.json`
+records the registry URL and integrity hash. Use these scripts only to
+change the SDK version or test a development build.
 
 | Script | Source | Description |
 | --- | --- | --- |
 | `npm run sdk:release` | Artifactory npm | Latest stable release |
-| `npm run sdk:release -- <version>` | Artifactory npm | Specific release when published (e.g. `0.4.0`) |
-| `npm run sdk:fallback` | In-repo | Fallback resource for CI and when nightly is unavailable |
-| `npm run sdk:nightly` | Artifactory / GitHub | Latest nightly build (recommended for development) |
+| `npm run sdk:release -- <version>` | Artifactory npm | Specific release (e.g. `1.2.2`) |
+| `npm run sdk:nightly` | Artifactory / GitHub | Latest nightly build |
 | `npm run sdk:pr -- <pr-number>` | GitHub Actions | Build from a specific pull request |
 | `npm run sdk:branch -- <branch>` | GitHub Actions | Latest successful build for a branch |
 | `npm run sdk:local -- <path>` | Local filesystem | A `.tgz` file or a Zowe Remote SSH SDK (`zowex`) repo directory |
 
-After switching, rebuild (`npm run build`) and run tests (`npm test`) to
-verify compatibility. The SDK tarball is stored in `resources/`.
+After switching, rebuild (`npm run build`) and run tests (`npm test`).
+Only development builds use a gitignored tarball in `resources/`. To return
+to the published release, run `npm run sdk:release -- 1.2.2`.
 
 Requires [GitHub CLI](https://cli.github.com/) (`gh`) for the `pr`, `branch`,
 and `nightly` (fallback) modes.
@@ -187,7 +185,7 @@ section. Install locally with `npm install ./zowe-mcp-server-0.x.y.tgz` (or
 use `npm run pack:server` to build and pack from your clone).
 
 The packed tarball **bundles all dependencies** (including workspace package
-`zowe-mcp-common` and file-based `zowex-sdk`) so it can be installed
+`zowe-mcp-common` and `@zowe/zowex-for-zowe-sdk`) so it can be installed
 standalone without requiring the monorepo or external file dependencies. The
 `prepack` script automatically bundles these dependencies before packing and
 adds `bundledDependencies` dynamically so npm includes them in the tarball.

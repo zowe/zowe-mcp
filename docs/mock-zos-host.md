@@ -223,6 +223,16 @@ The MCP server's `--config` file. For one mocked system on port 4022:
 
 Save as `~/native-mock.json` or anywhere convenient.
 
+The SDK verifies the mock host's key before user authentication. For the
+default local daemon, add its public key to the MCP user's `known_hosts`
+file once. Use the host and port from the connection spec and the path to
+the mock directory you created. If you specified `--host-key`, use that file.
+
+```bash
+mkdir -p ~/.ssh
+printf '[127.0.0.1]:4022 %s\n' "$(ssh-keygen -y -f ~/mock-zos/_ssh/host_key)" >> ~/.ssh/known_hosts
+```
+
 ### 2. Authenticate
 
 The MCP server tries **SSH key auth first**, then a password. The mock host

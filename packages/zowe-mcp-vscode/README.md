@@ -53,6 +53,8 @@ Or set the path manually:
 
 ### Option 2: Zowe Remote SSH (zowex) connection to z/OS
 
+Before connecting, verify the SSH host fingerprint with your system administrator and add the trusted host key to `~/.ssh/known_hosts` on the machine running the MCP server. The SDK checks the host key before user authentication.
+
 To connect to real z/OS systems over SSH:
 
 1. Open Settings and search for **Zowe MCP**.

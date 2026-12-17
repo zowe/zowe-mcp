@@ -46,9 +46,10 @@ don't warrant an entry (CI, chores, internal refactors, docs-only) can carry the
 - Bundled zowex SDK pin moved to the 1.1.0 nightly (2026-11-16). This build
   needs `@zowe/zos-uss-for-zowe-sdk` 8.42.0 or later, so the lockfile now
   resolves 8.43.0, which requires Node.js 22.11.0 or later.
-- The automated zowex SDK pin bump workflow now runs weekly (Monday) instead
-  of daily, which reduces the number of automated pin bump PRs. The workflow
-  file is now `.github/workflows/weekly.yml`.
+- Updated `@zowe/zowex-for-zowe-sdk` to the published `1.2.2` release.
+  Normal installs and CI use the npm lockfile. Weekly builds still test
+  upstream nightlies. The SDK checks SSH server host keys against the MCP
+  account's `~/.ssh/known_hosts` before authenticating.
 
 ### Fixed
 

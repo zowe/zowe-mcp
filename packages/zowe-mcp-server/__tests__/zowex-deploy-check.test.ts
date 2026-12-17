@@ -18,7 +18,6 @@
  */
 
 import { SshSession } from '@zowe/zos-uss-for-zowe-sdk';
-import { generateKeyPairSync } from 'node:crypto';
 import type { Connection, ExecInfo, ServerChannel, Session } from 'ssh2';
 import { Server } from 'ssh2';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -27,6 +26,7 @@ import {
   probeDeploySpace,
   verifyZowexBinary,
 } from '../src/zos/native/zowex-deploy-check.js';
+import { generateTestKeyPair } from './helpers/ssh-test-keys.js';
 
 interface ExecResult {
   code: number;
@@ -37,15 +37,11 @@ interface ExecResult {
 /** Starts a minimal SSH server that accepts any auth and answers `exec` requests via `handleExec`. */
 function startMockSshServer(handleExec: (command: string) => ExecResult): Promise<{
   server: Server;
-  port: number;
+  session: SshSession;
 }> {
-  const { privateKey } = generateKeyPairSync('rsa', {
-    modulusLength: 2048,
-    publicKeyEncoding: { type: 'pkcs1', format: 'pem' },
-    privateKeyEncoding: { type: 'pkcs1', format: 'pem' },
-  });
+  const hostKey = generateTestKeyPair();
 
-  const server = new Server({ hostKeys: [privateKey] }, (client: Connection) => {
+  const server = new Server({ hostKeys: [hostKey.private] }, (client: Connection) => {
     client.on('authentication', ctx => ctx.accept());
     client.on('ready', () => {
       client.on('session', accept => {
@@ -67,16 +63,19 @@ function startMockSshServer(handleExec: (command: string) => ExecResult): Promis
     server.listen(0, '127.0.0.1', () => {
       const address = server.address();
       if (address && typeof address === 'object') {
-        resolve({ server, port: address.port });
+        const session = new SshSession({
+          hostname: '127.0.0.1',
+          port: address.port,
+          user: 'test',
+          password: 'test',
+          hostKey: hostKey.public.split(' ')[1],
+        });
+        resolve({ server, session });
       } else {
         reject(new Error('Mock SSH server did not report a port'));
       }
     });
   });
-}
-
-function testSession(port: number): SshSession {
-  return new SshSession({ hostname: '127.0.0.1', port, user: 'test', password: 'test' });
 }
 
 describe('probeDeploySpace / verifyZowexBinary (mock SSH server)', () => {
@@ -104,7 +103,7 @@ describe('probeDeploySpace / verifyZowexBinary (mock SSH server)', () => {
     server = started.server;
 
     await expect(
-      probeDeploySpace(testSession(started.port), '~/.zowe-server', 8 * 1024 * 1024)
+      probeDeploySpace(started.session, '~/.zowe-server', 8 * 1024 * 1024)
     ).rejects.toThrow(/Not enough space to deploy.*~\/\.zowe-server/s);
   });
 
@@ -113,7 +112,7 @@ describe('probeDeploySpace / verifyZowexBinary (mock SSH server)', () => {
     server = started.server;
 
     await expect(
-      probeDeploySpace(testSession(started.port), '~/.zowe-server', 8 * 1024 * 1024)
+      probeDeploySpace(started.session, '~/.zowe-server', 8 * 1024 * 1024)
     ).resolves.toBeUndefined();
   });
 
@@ -127,7 +126,7 @@ describe('probeDeploySpace / verifyZowexBinary (mock SSH server)', () => {
     }));
     server = started.server;
 
-    await expect(verifyZowexBinary(testSession(started.port), '~/.zowe-server')).rejects.toThrow(
+    await expect(verifyZowexBinary(started.session, '~/.zowe-server')).rejects.toThrow(
       /did not start after deploy/
     );
   });
@@ -136,9 +135,7 @@ describe('probeDeploySpace / verifyZowexBinary (mock SSH server)', () => {
     const started = await startMockSshServer(() => ({ code: 0, stdout: 'zowex 1.2.3\n' }));
     server = started.server;
 
-    await expect(
-      verifyZowexBinary(testSession(started.port), '~/.zowe-server')
-    ).resolves.toBeUndefined();
+    await expect(verifyZowexBinary(started.session, '~/.zowe-server')).resolves.toBeUndefined();
   });
 });
 

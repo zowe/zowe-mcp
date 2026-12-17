@@ -59,6 +59,8 @@ export function initFilesystemMock(outputDir: string, preset = 'default'): void 
 export interface MockZosHandle {
   process: ChildProcess;
   mockDir: string;
+  /** Client home with a known_hosts entry for this daemon's ephemeral endpoint. */
+  sshHome: string;
   host: string;
   port: number;
   logPath: string;
@@ -177,6 +179,9 @@ export async function startMockZosDaemon(opts: {
     authorizeSshKeyForUser(mockDir, opts.sshKeyForUser, sshKey.publicKey);
   }
 
+  const hostKey = generateThrowawaySshKeypair(path.join(mockDir, '_ssh'));
+  const sshHome = path.join(mockDir, 'client');
+  fs.mkdirSync(path.join(sshHome, '.ssh'), { recursive: true });
   const logPath = path.join(mockDir, 'mock-zos.log');
   const logFd = fs.openSync(logPath, 'a');
   const child = spawn(
@@ -187,6 +192,8 @@ export async function startMockZosDaemon(opts: {
       'start',
       '--mock-dir',
       mockDir,
+      '--host-key',
+      hostKey.privateKeyPath,
       '--port',
       '0',
       '--log-level',
@@ -233,5 +240,9 @@ export async function startMockZosDaemon(opts: {
       child.kill('SIGTERM');
     });
 
-  return { process: child, mockDir, host, port, logPath, stop, sshKey };
+  fs.writeFileSync(
+    path.join(sshHome, '.ssh', 'known_hosts'),
+    `[${host}]:${port} ${hostKey.publicKey}\n`
+  );
+  return { process: child, mockDir, sshHome, host, port, logPath, stop, sshKey };
 }

@@ -216,6 +216,8 @@ describe('Copilot Chat BYOK e2e (FAKE model)', () => {
           ...zoweNativeMockZosSettings([connSpec]),
         },
         extraEnv: {
+          HOME: mockZos.sshHome,
+          USERPROFILE: mockZos.sshHome,
           [privateKeyEnvVarName('USER1', mockZos.host)]: mockZos.sshKey!.privateKeyPath,
         },
       });

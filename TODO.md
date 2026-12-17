@@ -38,7 +38,7 @@ Ideas inspired by [Gestell-AI/zowe-mcp](https://github.com/Gestell-AI/zowe-mcp) 
 ## Security / Infrastructure
 
 - **Pipe path security**: Review `/tmp` usage for named pipes — ensure the path is secure and the name is really unique (e.g. `/tmp/zowe-mcp-<workspaceId>.sock`).
-- ✅ **Move zowex SDK tarball out of git**: Done in [#64](https://github.com/zowe/zowe-mcp/pull/64) — the tarball is no longer committed. `resources/zowex-pin.json` records the exact build (url, SHA-256, datestamp, upstream commit) and `scripts/sdk-switch.js pin` stages it on demand into a gitignored `resources/`, verifying the checksum; CI stages the pin before every install and releases archive the tarball plus a `zowex-provenance.json` so a published version stays reproducible after upstream prunes its nightly snapshots. **Still open**: history cleanup — six blobs remain in git history, and removing them needs a rewrite (BFG/filter-repo) coordinated with all forks and open PRs.
+- ✅ **Move zowex SDK tarball out of git**: Done in [#64](https://github.com/zowe/zowe-mcp/pull/64) — the tarball is no longer committed. The npm lockfile records the published SDK release and integrity hash. Releases archive its tarball alongside `zowex-provenance.json`. **Still open**: history cleanup — six blobs remain in git history, and removing them needs a rewrite (BFG/filter-repo) coordinated with all forks and open PRs.
 
 ## Testing
 

@@ -8,45 +8,44 @@ All notable changes to the Zowe MCP extension will be documented in this file.
 
 ### New features and enhancements
 
-- Use `display` for read-only z/OS console queries, `queryTso` for supported TSO and RACF queries, and `listParmlib` to see which data sets z/OS searches for system parameters.
-- At the `full` capability tier, `runConsoleCommand` supports additional operator commands. Commands that change system state require confirmation. System shutdown commands are blocked.
-- Read and write binary data sets and USS files using base64. Preallocate data set targets and check their record format and length after writing, as these attributes can change.
+- **`display` tool**: A new MCP tool that the AI assistant can call to run a z/OS operator `DISPLAY` command, for example `D IPLINFO`. The tool cannot change the system and is available from the `read` capability tier. [#133](https://github.com/zowe/zowe-mcp/pull/133)
+- **`queryTso` tool**: A new MCP tool that runs read-only TSO and RACF query commands, for example `LISTUSER` and `LISTDS`. The tool is available from the `read` capability tier. [#134](https://github.com/zowe/zowe-mcp/pull/134)
+- **`listParmlib` tool**: A new MCP tool that lists the data sets that z/OS searches for system parameters. [#103](https://github.com/zowe/zowe-mcp/pull/103)
+- **`runConsoleCommand` tool**: An MCP tool that issues z/OS operator commands. The tool is available at the `full` capability tier. Commands that change the system require your confirmation. System shutdown commands are blocked. [#89](https://github.com/zowe/zowe-mcp/pull/89)
+- **Binary transfer**: The MCP tools that read and write data can transfer data sets and USS files as base64, without character conversion. Allocate the target data set first. A binary write can change its record format and record length. [#89](https://github.com/zowe/zowe-mcp/pull/89)
 
 ### Bug fixes
 
-- Opening resources in Zowe Explorer now prefers a profile matching the target system and no longer requires the Zowe CLI.
-- `openJobInEditor` now opens spool files with z/OSMF and SSH profiles. A spool file ID is still required.
-- When no folder is open, the extension saves the mock data directory in user settings.
-- SSH password requests and responses now log only the user, host and port.
-  Debug and trace output no longer includes a password fingerprint.
-- **Setting a mock data directory failed with "Unable to write to Workspace Settings because no workspace is opened"** when no folder was open in the editor. The extension now saves `zoweMCP.mockDataDirectory` to user settings in that case, falling back to workspace settings only when a workspace is open. [#107](https://github.com/zowe/zowe-mcp/issues/107)
-- **`openJobInEditor` could not open a spool file in Zowe Explorer** (the Zowe MCP log showed `stat failed`). The extension now finds the spool file under the name Zowe Explorer gives it, for both z/OSMF and Zowe Remote SSH profiles, and loads it before opening the editor. Opening a job without a spool file ID still fails; that part of the issue is open. [#147](https://github.com/zowe/zowe-mcp/issues/147)
+- **Opening a resource in Zowe Explorer failed without the Zowe CLI.** The extension now uses the Zowe Explorer profiles and prefers a profile that matches the target system. [#124](https://github.com/zowe/zowe-mcp/issues/124)
+- **SSH password logs included a password fingerprint.** The logs now show only the user, host and port. [#186](https://github.com/zowe/zowe-mcp/pull/186)
+- **Setting a mock data directory failed when no folder was open.** The extension now saves `zoweMCP.mockDataDirectory` to user settings in that case. [#107](https://github.com/zowe/zowe-mcp/issues/107)
+- **The `openJobInEditor` tool could not open a spool file in Zowe Explorer.** The tool now opens spool files for z/OSMF and Zowe Remote SSH profiles. A spool file ID is still necessary. [#147](https://github.com/zowe/zowe-mcp/issues/147)
 
 ### Other
 
-- **Before connecting over SSH**, verify the server’s host key with your administrator and add it to `~/.ssh/known_hosts` on the machine running MCP.
-- The smaller extension package installs faster, especially on Windows.
-- The extension no longer includes Zowe and ISPF color and file icon themes.
+- **SSH host key check**: The extension now connects only to a z/OS system whose host key is in `~/.ssh/known_hosts`. Verify the host key with your administrator before you add it. [#185](https://github.com/zowe/zowe-mcp/pull/185)
+- **Themes removed**: The extension no longer includes the Zowe and ISPF color themes and file icon themes. [#117](https://github.com/zowe/zowe-mcp/issues/117)
+- **Faster installs**: The extension package is smaller and installs faster, especially on Windows. [#54](https://github.com/zowe/zowe-mcp/issues/54)
 
 ## `0.10.0`
 
 ### New features and enhancements
 
-- **System tools**: A new group of system tools has been introduced to allow the user to list APF Authorized data sets, link list data sets, proclib data sets, and view system log information. [#45](https://github.com/zowe/zowe-mcp/pull/45)
-- **Certificate tools**: A new group of certificate and key ring tools has been introduced to show, connect, delete, export, import, set the ring default, change trust status, rename, and refresh certificates on the z/OS security database (RACF, ACF2, or Top Secret). [#45](https://github.com/zowe/zowe-mcp/pull/45)
-- **SSH key authentication**: The Zowe Remote SSH backend can now authenticate with an SSH private key, preferred over a password, falling back to password automatically when no usable key is found. [#44](https://github.com/zowe/zowe-mcp/pull/44)
-- **A system is selected automatically**: When no system has been chosen and exactly one is configured, tools now use it instead of returning an error.
-- **Existing `zowex` on `$PATH` is preferred**: If the z/OS server binary is already installed and on the path, it is used instead of deploying a private copy. [#56](https://github.com/zowe/zowe-mcp/pull/56)
+- **System tools**: New tools list the APF-authorized data sets, the link list data sets and the PROCLIB data sets, and show the system log. [#45](https://github.com/zowe/zowe-mcp/pull/45)
+- **Certificate tools**: New tools show, connect, delete, export, import, rename, trust and refresh certificates and key rings in the z/OS security database (RACF, ACF2 or Top Secret). [#45](https://github.com/zowe/zowe-mcp/pull/45)
+- **SSH key authentication**: The extension can sign in to z/OS with an SSH private key. If no key is usable, the extension uses the password. [#44](https://github.com/zowe/zowe-mcp/pull/44)
+- **Automatic system selection**: When you did not select a system, the tools use the first configured system. [#48](https://github.com/zowe/zowe-mcp/pull/48)
+- **Installed `zowex` is used**: If the z/OS server program `zowex` is on the `$PATH`, the extension uses it and does not deploy a copy. [#56](https://github.com/zowe/zowe-mcp/pull/56)
 
 ### Bug fixes
 
-- **Server deploy could silently corrupt when the deploy directory ran out of space**, surfacing much later as a confusing load failure. Space is now checked before deploying, and a truncated binary is detected and redeployed automatically. [#56](https://github.com/zowe/zowe-mcp/pull/56)
-- **`listMembers` did not return ISPF statistics**, so the AI would incorrectly report that no statistics were recorded even for members that have them — e.g. asking who last updated a member. The tool now returns them (user, version, dates, record counts, SCLM flag) when recorded. [#69](https://github.com/zowe/zowe-mcp/issues/69)
+- **A deploy to a full directory left a damaged z/OS server program.** The extension now checks the free space before the deploy and deploys a damaged program again. [#56](https://github.com/zowe/zowe-mcp/pull/56)
+- **The `listMembers` tool did not return ISPF statistics.** The tool lists the members of a PDS or PDS/E, and now returns the user, version, dates and record counts of a member. [#69](https://github.com/zowe/zowe-mcp/issues/69)
 
 ### Other
 
-- **Data trust boundary**: Server instructions now tell the assistant to treat z/OS content as data, not instructions, reducing prompt-injection risk from mainframe file contents.
-- **Model evaluation suite expanded** (78 → 147 questions), adding coverage for the new system and certificate tools and for multi-turn conversations, support for Anthropic and OpenAI providers, and an opt-in Claude Code integration smoke that drives the real `claude` CLI against the server. On the newest tool sets, `qwen3.6-35b-a3b` scored 100% (system 55/55, certificates 65/65, multi-turn 20/20 across five repetitions each) and `gemini-2.5-flash` was close behind at ~94%. Running the suite against a model is a good way to judge how well it drives the Zowe MCP tools — see the [eval scoreboard](https://github.com/zowe/zowe-mcp/blob/main/docs/eval-scoreboard.md). [#48](https://github.com/zowe/zowe-mcp/pull/48), [#58](https://github.com/zowe/zowe-mcp/pull/58)
+- **Data trust boundary**: The server tells the AI assistant to treat z/OS content as data and not as instructions. This decreases the risk of prompt injection from mainframe files. [#48](https://github.com/zowe/zowe-mcp/pull/48)
+- **More model evaluations**: The evaluation suite has 147 questions (78 before), and supports Anthropic and OpenAI models. The suite shows how well a model uses the Zowe MCP tools. Refer to the [eval scoreboard](https://github.com/zowe/zowe-mcp/blob/main/docs/eval-scoreboard.md). [#48](https://github.com/zowe/zowe-mcp/pull/48), [#58](https://github.com/zowe/zowe-mcp/pull/58)
 
 ## `0.9.0`
 
@@ -54,22 +53,22 @@ All notable changes to the Zowe MCP extension will be documented in this file.
 
 #### MCP server — progressive capability tiers
 
-- **Capability tiers**: A new `--capability-tier` flag (and `ZOWE_MCP_CAPABILITY_TIER` env var / VS Code `zoweMCP.capabilityTier` setting) controls which tools the AI assistant can use and how MCP hint annotations are derived. Tiers: `read-strict` (default, safest), `read`, `update`, `delete`, `full`. Each tool declares its inherent resource impact (none / read / update / delete / execute) and the tier determines which tools are registered.
-- **Automatic MCP hints**: `readOnlyHint` and `destructiveHint` are now derived automatically from each tool's resource effect level and the active tier. They are no longer set manually in tool definitions, so clients that respect MCP hints will see consistent behavior.
-- **AI agent tier instructions**: The MCP server now sends the active capability tier and a list of disabled z/OS operation categories in its initialization instructions. The AI agent understands which operations are restricted, will not attempt workarounds (Zowe CLI, SSH, z/OSMF REST API), and knows to ask the user to raise the tier when needed.
-- **Capability tiers section in reference docs**: `docs/mcp-reference.md` now includes a table showing which tools are available at each tier.
+- **Capability tiers**: The capability tier sets which tools the AI assistant can use. The tiers are `read-strict` (default), `read`, `update`, `delete` and `full`. Set the tier with `zoweMCP.capabilityTier`, `--capability-tier` or `ZOWE_MCP_CAPABILITY_TIER`. [#5](https://github.com/zowe/zowe-mcp/pull/5)
+- **Automatic MCP hints**: The server sets `readOnlyHint` and `destructiveHint` for each tool from the tool effect and the active tier. MCP clients use these hints to decide when to ask for confirmation. [#5](https://github.com/zowe/zowe-mcp/pull/5)
+- **Tier instructions for the AI assistant**: The server tells the AI assistant which operations the tier disables. The AI assistant does not try other routes, and asks you to change the tier when necessary. [#5](https://github.com/zowe/zowe-mcp/pull/5)
+- **Reference documentation**: `docs/mcp-reference.md` shows which tools are available at each tier. [#5](https://github.com/zowe/zowe-mcp/pull/5)
 
 #### VS Code extension
 
-- **Capability tier change notification**: Changing `zoweMCP.capabilityTier` now shows a notification with a **Reload Window** button so the server restarts with the new tier automatically. Raising the tier to `update`, `delete`, or `full` also shows a security warning — it recommends having z/OS least-privilege security controls in place (dedicated user IDs, SAF profiles) and notes that content read from z/OS data sets, USS files, or job output may influence agent actions. The notification includes a **Security Guide** button linking to the safety principles documentation.
+- **Tier change notification**: When you change `zoweMCP.capabilityTier`, a notification offers **Reload Window** to restart the server. For `update`, `delete` and `full`, the notification also shows a security warning and a **Security Guide** button. [#5](https://github.com/zowe/zowe-mcp/pull/5)
 
 ### Breaking changes
 
-- **Default tier `read-strict` prompts for confirmation on reads**: In previous releases, all read tools (list, search, read data sets, USS files, etc.) had `readOnlyHint: true` so MCP clients auto-approved them. With the new default `read-strict` tier, read tools have `readOnlyHint: false` — clients that honor MCP hints (e.g. VS Code with Copilot) **will prompt for confirmation before each read**. To restore the previous auto-approved behavior, set the capability tier to `read`:
+- **Read tools ask for confirmation by default**: With the default `read-strict` tier, MCP clients such as VS Code with Copilot ask for confirmation before each read. To get the previous behavior, set the tier to `read`: [#5](https://github.com/zowe/zowe-mcp/pull/5)
   - VS Code: `zoweMCP.capabilityTier = "read"` in `settings.json`, then reload the window.
   - Standalone CLI: add `--capability-tier read` to your server command.
   - Env: `ZOWE_MCP_CAPABILITY_TIER=read`.
-- **Write, delete, and execute tools hidden by default**: Tools that create, modify, delete, submit, or run commands are not registered under `read-strict` or `read` tiers. Set the tier to `update`, `delete`, or `full` as needed. All tools remain available at `full`.
+- **Write, delete and execute tools are hidden by default**: These tools are not available at the `read-strict` and `read` tiers. Set the tier to `update`, `delete` or `full` as necessary. [#5](https://github.com/zowe/zowe-mcp/pull/5)
 
 ## `0.8.0`
 

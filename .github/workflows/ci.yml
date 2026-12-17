@@ -196,6 +196,9 @@ jobs:
 
       - run: npm run lint
 
+      - name: Test deploy-zos helpers (secret masking)
+        run: npm run test:deploy-zos
+
       # Emit an ESLint SARIF report and upload it to code scanning, so lint
       # findings appear in the Security tab and as inline PR annotations. Reuses
       # the eslint cache the gate above just populated (--cache), so this second
@@ -342,6 +345,17 @@ jobs:
       # against the loopback mock z/OS host using the same isolated install.
       - name: Test airgapped install and native stdio (packed tarball)
         run: npm run test:airgap
+
+      # The IdP ships as its own offline-installable tarball (bundled
+      # dependencies, zos-attls included); same install test as the server.
+      - name: Build and pack zowe-mcp-zos-saf-idp (npm tarball)
+        run: |
+          npm run build -w zos-attls
+          npm run build -w zowe-mcp-zos-saf-idp
+          npm pack -w zowe-mcp-zos-saf-idp --pack-destination .
+
+      - name: Test airgapped install (IdP packed tarball)
+        run: npm run test:airgap -w zowe-mcp-zos-saf-idp
 
       - name: Upload npm package tarball
         uses: actions/upload-artifact@v7

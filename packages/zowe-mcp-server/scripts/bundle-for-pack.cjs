@@ -175,6 +175,22 @@ async function main() {
     );
   }
 
+  // 0. Refuse to run over the leftovers of an interrupted pack: the backup
+  //    would be overwritten with the already rewritten package.json, and the
+  //    development dist/ and node_modules would be deleted. Fail before
+  //    touching anything (nothing to restore).
+  const leftovers = [backupPath, distBackupDir, nodeModulesBackupDir].filter(p =>
+    fs.existsSync(p)
+  );
+  if (leftovers.length > 0) {
+    console.error(
+      'A previous pack did not finish. Restore the working tree by hand (move ' +
+        'the backup copies back, see scripts/pack-state.cjs), then remove:\n  ' +
+        leftovers.join('\n  ')
+    );
+    process.exit(1);
+  }
+
   // 1. Backup original package.json verbatim (byte-exact, so postpack can
   //    restore it without changing formatting — e.g. the trailing newline).
   fs.copyFileSync(packageJsonPath, backupPath);

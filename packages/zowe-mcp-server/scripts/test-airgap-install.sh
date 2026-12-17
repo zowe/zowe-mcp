@@ -180,6 +180,18 @@ if npm install \
   }
   echo "  Binary works: $OUTPUT"
 
+  # doctor-local runs as its own bundled entry point (scripts/doctor-local.js),
+  # which --version and the stdio session never touch. It exits 1 off z/OS when
+  # a check fails, so assert on its report instead of the exit code.
+  echo ""
+  echo "  Running: $BIN_PATH doctor-local"
+  DOCTOR_OUTPUT=$("$BIN_PATH" doctor-local 2>&1) || true
+  echo "$DOCTOR_OUTPUT" | sed 's/^/    /'
+  if ! echo "$DOCTOR_OUTPUT" | grep -q '^\[\(OK  \|INFO\|FAIL\)\] '; then
+    echo "FAILED: doctor-local printed no check report (entry point missing from the bundle?)"
+    exit 1
+  fi
+
   # --version never loads ssh2 or zowex (it short-circuits before any backend
   # is constructed), so it proves almost nothing about the slimmed-down
   # dependency tree. Supplement it with a real MCP stdio session against the

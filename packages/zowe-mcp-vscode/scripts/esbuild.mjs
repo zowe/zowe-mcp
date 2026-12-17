@@ -17,8 +17,8 @@
  *    single CJS file. `vscode` stays external because the host provides it at runtime.
  *  - The MCP server (`@zowe/mcp-server`'s compiled `dist/index.js` and
  *    `dist/scripts/*.js`) -> the extension's `server/` directory, as ESM
- *    with code-splitting so the five entry points share one copy of their
- *    common code instead of duplicating it five times. `ssh2` (+ its
+ *    with code-splitting so the six entry points share one copy of their
+ *    common code instead of duplicating it six times. `ssh2` (+ its
  *    optional native deps `cpu-features`/`nan`) and
  *    `@zowe/zowex-for-zowe-sdk` (native `.node` bindings + a `.pax.Z`
  *    payload) stay external — see bundle-server.js for how a minimal

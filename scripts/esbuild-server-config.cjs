@@ -12,7 +12,7 @@
 /**
  * Shared esbuild configuration for bundling @zowe/mcp-server's compiled
  * `dist/` into a mostly self-contained ESM tree with code-splitting across
- * its five CLI entry points (`index.js` + four `scripts/*.js` helpers it
+ * its six CLI entry points (`index.js` + five `scripts/*.js` helpers it
  * re-spawns itself into).
  *
  * Used by BOTH:
@@ -178,7 +178,7 @@ function externalDependencySpecs(serverPackageJson, serverPackageJsonPath) {
  * `resolve(scriptDir, 'scripts', ...)` / `resolve(scriptDir, 'tools', ...)`
  * calls in src/index.ts and src/scripts/call-tool.ts resolve identically
  * whether `outDir` is the VSIX extension's `server/` directory or the npm
- * package's own bundled `dist/`. Those five files are always entry points
+ * package's own bundled `dist/`. Those six files are always entry points
  * here, never split into a shared chunk, so their own `import.meta.url`
  * reliably points at their own output file.
  */
@@ -195,6 +195,7 @@ async function buildServer(serverDistDir, outDir) {
     'scripts/generate-docs': path.join(serverDistDir, 'scripts', 'generate-docs.js'),
     'scripts/mock-zos': path.join(serverDistDir, 'scripts', 'mock-zos.js'),
     'scripts/call-tool': path.join(serverDistDir, 'scripts', 'call-tool.js'),
+    'scripts/doctor-local': path.join(serverDistDir, 'scripts', 'doctor-local.js'),
   };
 
   await esbuild.build({

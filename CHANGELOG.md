@@ -14,6 +14,8 @@ don't warrant an entry (CI, chores, internal refactors, docs-only) can carry the
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-12-17
+
 ### Added
 
 - New `display` tool, available from capability tier `read`: runs a z/OS operator `DISPLAY` console command (e.g. `D IPLINFO`). This enables users with only `read`-level access to view system information. Operands are validated against an allowlist, `consoleName` is limited to 1-8 EMCS-name characters (also for `runConsoleCommand`), and a command z/OS rejects as invalid (`IEE305I`, `IEE453I`) is returned as a tool error. Console error guidance now refers to `zoa` (named `zoweax` before zowex 1.0).

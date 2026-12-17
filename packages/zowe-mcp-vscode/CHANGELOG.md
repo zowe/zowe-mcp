@@ -4,19 +4,26 @@
 
 All notable changes to the Zowe MCP extension will be documented in this file.
 
-## Recent Changes
+## `0.11.0`
+
+### New features and enhancements
+
+- Use `display` for read-only z/OS console queries, `queryTso` for supported TSO and RACF queries, and `listParmlib` to see which data sets z/OS searches for system parameters.
+- At the `full` capability tier, `runConsoleCommand` supports additional operator commands. Commands that change system state require confirmation. System shutdown commands are blocked.
+- Read and write binary data sets and USS files using base64. Preallocate data set targets and check their record format and length after writing, as these attributes can change.
 
 ### Bug fixes
 
+- Opening resources in Zowe Explorer now prefers a profile matching the target system and no longer requires the Zowe CLI.
+- `openJobInEditor` now opens spool files with z/OSMF and SSH profiles. A spool file ID is still required.
+- When no folder is open, the extension saves the mock data directory in user settings.
 - SSH password requests and responses now log only the user, host and port.
-  Debug and trace output no longer includes a password fingerprint.
-- **Setting a mock data directory failed with "Unable to write to Workspace Settings because no workspace is opened"** when no folder was open in the editor. The extension now saves `zoweMCP.mockDataDirectory` to user settings in that case, falling back to workspace settings only when a workspace is open. [#107](https://github.com/zowe/zowe-mcp/issues/107)
-- **`openJobInEditor` could not open a spool file in Zowe Explorer** (the Zowe MCP log showed `stat failed`). The extension now finds the spool file under the name Zowe Explorer gives it, for both z/OSMF and Zowe Remote SSH profiles, and loads it before opening the editor. Opening a job without a spool file ID still fails; that part of the issue is open. [#147](https://github.com/zowe/zowe-mcp/issues/147)
 
 ### Other
 
-- **Color themes and file icon themes removed**: The bundled color themes (Zowe Dark/Light, ISPF variants) and file icon themes were out of scope for an MCP server extension and have been removed. [#117](https://github.com/zowe/zowe-mcp/issues/117)
-- **Much faster installs**: The extension VSIX is now esbuild-bundled (extension host and MCP server) instead of shipping a full `npm install` of every production dependency. This cuts the packaged file count and removes duplicate copies of large native binaries, which noticeably speeds up installation, especially on Windows. [#54](https://github.com/zowe/zowe-mcp/issues/54)
+- **Before connecting over SSH**, verify the server’s host key with your administrator and add it to `~/.ssh/known_hosts` on the machine running MCP.
+- The smaller extension package installs faster, especially on Windows.
+- The extension no longer includes Zowe and ISPF color and file icon themes.
 
 ## `0.10.0`
 

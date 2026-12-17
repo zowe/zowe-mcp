@@ -140,7 +140,7 @@ async function main() {
     )
   );
 
-  // Rewrite file: tgz deps (@zowe/zowex-for-zowe-sdk) to .unpack/ local paths.
+  // Rewrite optional development SDK tarballs to .unpack/ local paths.
   prepareFileDepsForBundle({ targetDir, targetPackageJsonPath: targetPackageJson, fileDepDirs });
 
   console.log('Installing minimal server dependencies (externals only)...');

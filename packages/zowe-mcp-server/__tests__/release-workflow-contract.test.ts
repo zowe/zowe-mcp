@@ -90,15 +90,9 @@ describe('release workflow contract', () => {
     expect(publish.run).toContain('--title "v${{ steps.version.outputs.version }}"');
   });
 
-  it('stages the pinned zowex SDK before npm ci', () => {
-    // The SDK tarball is not committed (#64); npm ci fails ENOENT on a cold cache when the
-    // file: target is missing, so the staging step must come first.
-    const names = steps.map(s => s.name);
-    const stageIdx = names.indexOf('Stage pinned zowex SDK');
-    const installIdx = names.indexOf('Install dependencies (npm ci)');
-
-    expect(stageIdx).toBeGreaterThanOrEqual(0);
-    expect(installIdx).toBeGreaterThanOrEqual(0);
-    expect(stageIdx).toBeLessThan(installIdx);
+  it('uses the locked npm dependencies without switching SDKs during release', () => {
+    const install = findStep(steps, 'Install dependencies (npm ci)');
+    expect(install.run).toBe('npm ci --ignore-scripts');
+    expect(steps.map(step => step.run).join('\n')).not.toMatch(/sdk-switch|npm run sdk:/);
   });
 });

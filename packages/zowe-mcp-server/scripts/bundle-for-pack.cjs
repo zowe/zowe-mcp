@@ -58,8 +58,8 @@
  *      own: `"zowe-mcp-common": "*"` doesn't resolve against the public
  *      registry — bundledDependencies papered over that. Removing it here
  *      removes the papering-over along with the dependency.)
- *   4. Rewrite the file: tgz dependency (`@zowe/zowex-for-zowe-sdk`) in
- *      place, same as before.
+ *   4. Rewrite any file: tgz used for a development SDK build. Published
+ *      releases install directly from the npm registry.
  *   5. Copy the rewritten package.json to an isolated temp directory
  *      (outside the monorepo so npm install doesn't hoist deps to root).
  *   6. Run `npm install --omit=dev --omit=optional` in the isolated dir.
@@ -221,8 +221,7 @@ async function main() {
     pkg.dependencies = externalDeps;
     fs.writeFileSync(packageJsonPath, JSON.stringify(pkg, null, 2));
 
-    // 4. Rewrite the file: tgz dependency (zowex) in-place (workspace deps
-    //    like zowe-mcp-common no longer apply — see the file-header comment).
+    // 4. Stage any development SDK tarball. Registry releases pass through.
     prepareFileDepsForBundle({
       targetDir: serverPkgDir,
       targetPackageJsonPath: packageJsonPath,

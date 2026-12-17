@@ -13,8 +13,8 @@
  * Test helper: spin up the mock z/OS daemon in-process on ephemeral ports
  * against a temporary mockDir seeded with a small users.json catalog.
  *
- * Each call creates a unique tmpdir, generates fresh fixtures (host key
- * isolated to the mockDir via `isolateHostKey: true`), and returns a handle
+ * Each call creates a unique tmpdir, generates fresh fixtures including a
+ * host key and an isolated client known_hosts file, and returns a handle
  * the test can dispose in `afterAll`/`afterEach`.
  */
 
@@ -23,6 +23,7 @@ import * as os from 'node:os';
 import * as path from 'node:path';
 import { startMockZosHost, type StartMockZosResult } from '../../src/mock-host/server.js';
 import type { MockUsersFile } from '../../src/mock-host/users.js';
+import { generateTestKeyPair } from './ssh-test-keys.js';
 
 export interface SpawnMockZosOptions {
   /** Extra users to seed in addition to the default USER1/EXPIRED/LOCKED/WARNING. */
@@ -60,6 +61,8 @@ export interface SpawnedMockZos {
   mockDir: string;
   sshHost: string;
   sshPort: number;
+  /** Set HOME and USERPROFILE to this directory for SDK clients of this fixture. */
+  sshHome: string;
   httpHost?: string;
   httpPort?: number;
   /** Resolved base URL for the HTTP listener (no trailing slash). */
@@ -139,6 +142,9 @@ export async function spawnMockZos(opts: SpawnMockZosOptions = {}): Promise<Spaw
     await seedDataset(mockDir, ds);
   }
 
+  const hostKey = generateTestKeyPair();
+  const hostKeyFile = path.join(mockDir, '_ssh', 'host_key');
+  await fs.writeFile(hostKeyFile, hostKey.private, { mode: 0o600 });
   const handle = await startMockZosHost({
     host: '127.0.0.1',
     port: opts.sshPort ?? 0,
@@ -146,15 +152,22 @@ export async function spawnMockZos(opts: SpawnMockZosOptions = {}): Promise<Spaw
     // Verbose mode forces logger calls so we promote logLevel to 'info' when
     // the test explicitly opts in; otherwise stay quiet at 'error'.
     logLevel: opts.verbose ? 'info' : 'error',
-    isolateHostKey: true,
+    hostKeyFile,
     httpPort: opts.httpPort ?? 0,
     httpHost: '127.0.0.1',
     verbose: opts.verbose,
   });
 
+  const sshHome = path.join(mockDir, '_ssh', 'client');
+  await fs.mkdir(path.join(sshHome, '.ssh'), { recursive: true });
+  await fs.writeFile(
+    path.join(sshHome, '.ssh', 'known_hosts'),
+    `[${handle.ssh.host}]:${handle.ssh.port} ${hostKey.public}\n`
+  );
   return {
     handle,
     mockDir,
+    sshHome,
     sshHost: handle.ssh.host,
     sshPort: handle.ssh.port,
     httpHost: handle.http?.host,

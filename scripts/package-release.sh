@@ -109,9 +109,7 @@ cp "$SERVER_TGZ" "$DIST_DIR/"
 cp "$SLIDES_PDF" "$DIST_DIR/"
 rm -f "$SERVER_TGZ"
 
-# Archive the zowex SDK build this release was compiled against, plus a provenance record.
-# Upstream nightly snapshots are pruned after ~6 weeks, so without this a released version's
-# exact SDK becomes unobtainable.
+# Archive the locked SDK tarball and its provenance alongside the release.
 node "$REPO_ROOT/scripts/archive-zowex-sdk.js" "$DIST_DIR"
 
 echo "Release assets collected in $DIST_DIR:"

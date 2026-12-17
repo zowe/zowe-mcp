@@ -64,7 +64,7 @@ Types: `DatasetEntry`, `MemberEntry`, `ReadDatasetResult`, `WriteDatasetResult`,
 ### 1. Backend
 
 - **Mock**: Implement (or extend) the method in `packages/zowe-mcp-server/src/zos/mock/filesystem-mock-backend.ts`.
-- **Native**: Implement (or stub with a clear throw) in `packages/zowe-mcp-server/src/zos/native/native-backend.ts`. Native uses the Zowe Remote SSH SDK (`zowex-sdk`); see `listDatasets` there for pattern (get spec, credentials, client from cache, call SDK, map result to `DatasetEntry` etc.).
+- **Native**: Implement (or stub with a clear throw) in `packages/zowe-mcp-server/src/zos/native/native-backend.ts`. Native uses the Zowe Remote SSH SDK (`@zowe/zowex-for-zowe-sdk`); see `listDatasets` there for pattern (get spec, credentials, client from cache, call SDK, map result to `DatasetEntry` etc.).
 
 ### 2. Tool layer
 
@@ -145,23 +145,24 @@ TSO tools are in `src/tools/tso/`. The backend interface (`ZosBackend`) defines 
 
 ## Zowe Remote SSH SDK
 
-The **Zowe Remote SSH** SDK npm package is **`zowex-sdk`** (used by the native SSH backend). It is distributed as a tarball (Zowe Artifactory and GitHub Actions artifacts); this repo pins it via `file:` in `packages/zowe-mcp-server/package.json` under `resources/zowex-sdk-<version>.tgz`.
+The native SSH backend uses **`@zowe/zowex-for-zowe-sdk`**. See
+[SDK selection](../DEVELOPMENT.md#zowe-remote-ssh-sdk) to test other builds.
 
 ### Paths
 
 | What                           | Path                                                                                                                                                                                           |
 | ------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **SDK source (reference)**     | [`zowe/zowex`](https://github.com/zowe/zowex) repo: `<workspace>/zowex`. SDK code lives in **`packages/sdk`** (e.g. `src/ZSshClient.ts`, `src/doc/rpc/ds.ts` for data set RPCs). |
-| **SDK source (Artifactory)**   | Zowe Artifactory npm-release publishes **`zowex-sdk`** when released; older docs may reference the legacy package name `zowe-native-proto-sdk`. Project registry: `.npmrc`. |
-| **Server dependency**          | `packages/zowe-mcp-server/package.json`: `"zowex-sdk": "file:../../resources/zowex-sdk-<version>.tgz"` (see `npm run sdk:*` scripts). |
-| **After `npm install`**        | `packages/zowe-mcp-server/node_modules/zowex-sdk` (or `packages/zowe-mcp-vscode/server/node_modules/zowex-sdk` in bundled extension) |
+| **SDK source (Artifactory)** | Zowe Artifactory npm-release, configured in `.npmrc`. |
+| **Server dependency** | `packages/zowe-mcp-server/package.json` specifies the exact release. |
+| **After `npm install`** | `packages/zowe-mcp-server/node_modules/@zowe/zowex-for-zowe-sdk` (or `packages/zowe-mcp-vscode/server/node_modules/@zowe/zowex-for-zowe-sdk` in the bundled extension) |
 | **Our code that uses the SDK** | `packages/zowe-mcp-server/src/zos/native/` — `ssh-client-cache.ts`, `native-backend.ts`                                                                                                        |
 
 ### Minimal example: list data sets
 
 In the **zowex** repo, see **`examples/deploy.ts`** and the **`examples/jsonrpc-ssh/`** sample (SSH + JSON-RPC). Pattern:
 
-- Uses `SshSession` from `@zowe/zos-uss-for-zowe-sdk` and `ZSshClient` from **`zowex-sdk`**.
+- Uses `SshSession` from `@zowe/zos-uss-for-zowe-sdk` and `ZSshClient` from **`@zowe/zowex-for-zowe-sdk`**.
 - `using client = await ZSshClient.create(session);`
 - `const response = await client.ds.listDatasets({ pattern });` → `response.items` (array of data set items).
 
@@ -206,7 +207,7 @@ Raw: [https://raw.githubusercontent.com/zowe/zowex/main/packages/sdk/src/doc/rpc
 
 1. Follow the pattern in `native-backend.ts` `listDatasets`: get spec, credentials, client via cache, call SDK API, map to `DatasetEntry` / `MemberEntry` / etc.
 2. Use the **examples** above for the exact SDK calls (e.g. `client.ds.listDatasets({ pattern })`, `client.ds.listDsMembers({ dsname })`).
-3. SDK types and APIs are in the installed package under `node_modules/zowex-sdk`; for source and RPC definitions see `zowex/packages/sdk/src/` (when you have the repo cloned).
+3. SDK types and APIs are in the installed package under `node_modules/@zowe/zowex-for-zowe-sdk`; for source and RPC definitions see `zowex/packages/sdk/src/` (when you have the repo cloned).
 4. **getDatasetAttributes**: The SDK has no dedicated `getAttributes` RPC. The native backend implements it by calling `listDatasets` with the DSN as pattern and `attributes: true`, then selecting the entry with an exact DSN match; if none, it throws "Dataset not found".
 
 ---

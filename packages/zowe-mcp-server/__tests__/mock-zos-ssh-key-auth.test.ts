@@ -40,7 +40,7 @@ import {
 import { NativeBackend } from '../src/zos/native/native-backend.js';
 import { NativeCredentialProvider } from '../src/zos/native/native-credential-provider.js';
 import { SshClientCache } from '../src/zos/native/ssh-client-cache.js';
-import { spawnMockZos, type SpawnedMockZos } from './helpers/spawn-mock-zos.js';
+import { disposeMockZos, spawnMockZos, type SpawnedMockZos } from './helpers/spawn-mock-zos.js';
 import { generateTestKeyPair } from './helpers/ssh-test-keys.js';
 
 const PASSWORD = 'password';
@@ -73,9 +73,12 @@ afterAll(async () => {
 /** Saves and restores the SSH-key-related env vars for one connection around a test. */
 function withEnv(
   spec: ParsedConnectionSpec,
+  sshHome: string,
   vars: { privateKey?: string; passphrase?: string; password?: string }
 ): () => void {
   const keys: Record<string, string | undefined> = {
+    HOME: sshHome,
+    USERPROFILE: sshHome,
     [toPrivateKeyEnvVarName(spec.user, spec.host)]: vars.privateKey,
     [toKeyPassphraseEnvVarName(spec.user, spec.host)]: vars.passphrase,
     [toPasswordEnvVarName(spec.user, spec.host)]: vars.password,
@@ -140,7 +143,7 @@ describe('SSH key authentication against mock z/OS host', { retry: 2 }, () => {
   it('1. connects with an authorized key (no password fallback)', async () => {
     const mock = await spawnWithAuthorizedKeys([plainPublic]);
     const spec = parseConnectionSpec(`USER1@127.0.0.1:${mock.sshPort}`);
-    const restoreEnv = withEnv(spec, { privateKey: plainKeyPath });
+    const restoreEnv = withEnv(spec, mock.sshHome, { privateKey: plainKeyPath });
     const { backend, provider, clientCache } = buildStack(spec);
     const markKeyFailed = vi.spyOn(provider, 'markKeyFailed');
     try {
@@ -150,14 +153,17 @@ describe('SSH key authentication against mock z/OS host', { retry: 2 }, () => {
     } finally {
       clientCache.dispose();
       restoreEnv();
-      await mock.handle.dispose();
+      await disposeMockZos(mock);
     }
   });
 
   it('2. falls back to password when the key is not authorized', async () => {
     const mock = await spawnWithAuthorizedKeys([]); // key not trusted
     const spec = parseConnectionSpec(`USER1@127.0.0.1:${mock.sshPort}`);
-    const restoreEnv = withEnv(spec, { privateKey: plainKeyPath, password: PASSWORD });
+    const restoreEnv = withEnv(spec, mock.sshHome, {
+      privateKey: plainKeyPath,
+      password: PASSWORD,
+    });
     const { backend, provider, clientCache } = buildStack(spec);
     const markKeyFailed = vi.spyOn(provider, 'markKeyFailed');
     try {
@@ -167,14 +173,17 @@ describe('SSH key authentication against mock z/OS host', { retry: 2 }, () => {
     } finally {
       clientCache.dispose();
       restoreEnv();
-      await mock.handle.dispose();
+      await disposeMockZos(mock);
     }
   });
 
   it('3. connects with an encrypted key using its passphrase', async () => {
     const mock = await spawnWithAuthorizedKeys([encPublic]);
     const spec = parseConnectionSpec(`USER1@127.0.0.1:${mock.sshPort}`);
-    const restoreEnv = withEnv(spec, { privateKey: encKeyPath, passphrase: PASSPHRASE });
+    const restoreEnv = withEnv(spec, mock.sshHome, {
+      privateKey: encKeyPath,
+      passphrase: PASSPHRASE,
+    });
     const { backend, provider, clientCache } = buildStack(spec);
     const markKeyFailed = vi.spyOn(provider, 'markKeyFailed');
     try {
@@ -184,7 +193,7 @@ describe('SSH key authentication against mock z/OS host', { retry: 2 }, () => {
     } finally {
       clientCache.dispose();
       restoreEnv();
-      await mock.handle.dispose();
+      await disposeMockZos(mock);
     }
   });
 
@@ -192,7 +201,7 @@ describe('SSH key authentication against mock z/OS host', { retry: 2 }, () => {
     const mock = await spawnWithAuthorizedKeys([encPublic]);
     const spec = parseConnectionSpec(`USER1@127.0.0.1:${mock.sshPort}`);
     // Encrypted key present but no passphrase configured → provider skips the key entirely.
-    const restoreEnv = withEnv(spec, { privateKey: encKeyPath, password: PASSWORD });
+    const restoreEnv = withEnv(spec, mock.sshHome, { privateKey: encKeyPath, password: PASSWORD });
     const { backend, provider, clientCache } = buildStack(spec);
     try {
       const creds = await provider.getCredentials(spec.host);
@@ -202,7 +211,7 @@ describe('SSH key authentication against mock z/OS host', { retry: 2 }, () => {
     } finally {
       clientCache.dispose();
       restoreEnv();
-      await mock.handle.dispose();
+      await disposeMockZos(mock);
     }
   });
 });

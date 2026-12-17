@@ -72,8 +72,8 @@ type-check independent of build. There is **no** `npm audit`, **no** CodeQL,
 - **Dependencies** come from `sdk-switch.js`'s `npm install --ignore-scripts`,
   not `npm ci` → installs are not lockfile-reproducible and postinstall hooks
   (the vscode `download-api`) are skipped. Revisit in Phase 0.
-- **SDK `fallback` mode** uses a committed tarball (`resources/zowex-sdk-*.tgz`),
-  so CI needs no network for the SDK. Keep using `fallback`.
+- **SDK installation** originally used a committed fallback tarball.
+  CI now installs the published release from the npm lockfile.
 
 ## Conventions for all new workflows
 
@@ -114,14 +114,10 @@ locally before Phase 1+ consumes them.
   only (still fails past the 5% threshold); `report/jscpd-report.json`
   untracked via `git rm --cached` (it was tracked despite already being in
   `.gitignore`).
-- [x] **Switch CI to `npm ci`.** Default path (push / PR / `fallback` dispatch)
-  now runs `npm ci --ignore-scripts` for lockfile-reproducible installs — the
-  committed lockfile already pins the fallback `zowex-sdk`, so `sdk-switch` is
-  no longer run on the normal path (and no longer mutates the lockfile in CI).
-  `sdk-switch` still runs for manual dispatch with a non-fallback SDK mode.
-  `--ignore-scripts` is kept (the prebuilt `zowex-sdk` tarball has no build
-  step); the VS Code API types are still fetched by the explicit `download-api`
-  step.
+- [x] **Switch CI to `npm ci`.** Default builds use `npm ci --ignore-scripts`
+  to install the locked dependencies, including the published Zowe Remote SSH
+  SDK. Only custom builds use `sdk-switch`. The `download-api` step fetches
+  VS Code API types explicitly.
 
 **Done in PR-1b (markdownlint cleanup):**
 

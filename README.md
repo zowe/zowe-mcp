@@ -94,25 +94,19 @@ zowe-mcp/                       # npm workspaces monorepo
 ## Quick start (building from source)
 
 ```bash
-# 1. Install dependencies (both packages are linked automatically)
-npm install
+# 1. Install workspace dependencies, including the Zowe Remote SSH SDK
+npm ci
 
-# 2. Fetch the Zowe Remote SSH SDK (required for the native backend)
-npm run sdk:nightly
-
-# 3. Build everything
+# 2. Build everything
 npm run build
 
-# 4. Build and install the VS Code extension
+# 3. Build and install the VS Code extension
 npm run build-and-install
 ```
 
-Step 2 fetches the latest nightly build of the
-[Zowe Remote SSH](https://github.com/zowe/zowex) SDK (`zowex-sdk`). Use
-`npm run sdk:release` for the latest stable release instead. See
-[Zowe Remote SSH SDK (zowex-sdk)](#zowe-remote-ssh-sdk) for all options.
+See [Zowe Remote SSH SDK](#zowe-remote-ssh-sdk) to test a different SDK version.
 
-After step 4, reload VS Code and the Zowe MCP tools will be available in
+After step 3, reload VS Code and the Zowe MCP tools will be available in
 GitHub Copilot Chat.
 
 To use the tools you need a z/OS backend — either a real system
@@ -233,25 +227,24 @@ npx --package=file:/abs/path/to/zowe-mcp-server-<version>.tgz \
 
 ## Zowe Remote SSH SDK
 
-The npm package is **`zowex-sdk`** (Zowe Remote SSH SDK). Nightly builds are under Artifactory `org/zowe/zowex/SDK/Nightly`.
-
-The server depends on the
-[Zowe Remote SSH](https://github.com/zowe/zowex) SDK for
-connecting to z/OS over SSH. Use the scripts below to fetch the `zowex-sdk`
-tarball (Zowe Artifactory or in-repo fallback).
+The native backend uses [Zowe Remote SSH](https://github.com/zowe/zowex).
+`npm ci` installs **`@zowe/zowex-for-zowe-sdk`** from Zowe Artifactory.
+The server manifest specifies an exact release and `package-lock.json`
+records the registry URL and integrity hash. Use these scripts only to
+change the SDK version or test a development build.
 
 | Script | Source | Description |
 | --- | --- | --- |
 | `npm run sdk:release` | Artifactory npm | Latest stable release |
-| `npm run sdk:release -- <version>` | Artifactory npm | Specific release when published (e.g. `0.4.0`) |
-| `npm run sdk:fallback` | In-repo | Fallback resource for CI and when nightly is unavailable |
-| `npm run sdk:nightly` | Artifactory / GitHub | Latest nightly build (recommended for development) |
+| `npm run sdk:release -- <version>` | Artifactory npm | Specific release (e.g. `1.2.2`) |
+| `npm run sdk:nightly` | Artifactory / GitHub | Latest nightly build |
 | `npm run sdk:pr -- <pr-number>` | GitHub Actions | Build from a specific pull request |
 | `npm run sdk:branch -- <branch>` | GitHub Actions | Latest successful build for a branch |
 | `npm run sdk:local -- <path>` | Local filesystem | A `.tgz` file or a Zowe Remote SSH SDK (`zowex`) repo directory |
 
-After switching, rebuild (`npm run build`) and run tests (`npm test`) to
-verify compatibility. The SDK tarball is stored in `deps/` (gitignored).
+After switching, rebuild (`npm run build`) and run tests (`npm test`).
+Only development builds use a gitignored tarball in `resources/`. To return
+to the published release, run `npm run sdk:release -- 1.2.2`.
 
 Requires [GitHub CLI](https://cli.github.com/) (`gh`) for the `pr`, `branch`,
 and `nightly` (fallback) modes.
@@ -259,7 +252,7 @@ and `nightly` (fallback) modes.
 ## Native (SSH) backend
 
 The server can connect to real z/OS systems over SSH using the Zowe Remote SSH
-SDK (`zowex-sdk`). The native backend implements the full set of z/OS operations: data set
+SDK (`@zowe/zowex-for-zowe-sdk`). The native backend implements the full set of z/OS operations: data set
 CRUD (list, read, write, create, delete, copy, rename, restore, search,
 attributes), USS file operations (list, read, write, create, delete, chmod,
 chown, chtag, copy), TSO and console commands, and job management (submit,
@@ -301,6 +294,14 @@ in the response context; call `setSystem` to target a different one. Set
 `ZOWE_MCP_REQUIRE_EXPLICIT_SYSTEM=1` to require an explicit system instead —
 recommended for multi-environment deployments (e.g. dev vs prod) where
 silently defaulting could target the wrong system.
+
+#### SSH host verification
+
+The SDK checks the SSH server's host key against `~/.ssh/known_hosts` on
+the machine running MCP. Before connecting, verify the host fingerprint
+with the system administrator and add the trusted key for the host and
+port to that file. For HTTP deployments, use the MCP service account's
+`known_hosts` file.
 
 #### Authentication (in order of preference)
 
@@ -640,7 +641,7 @@ To publish a VSIX to GitHub Releases from your machine (no GitHub Actions): run 
 
 [CI](.github/workflows/ci.yml) uploads build artifacts for every successful run: the VSIX, the MCP reference doc, and an **`npm pack`** tarball of **`@zowe/mcp-server`** (artifact name `zowe-mcp-server-npm`, file pattern `zowe-mcp-server-*.tgz`). Download from the workflow run’s **Artifacts** section. Install locally with `npm install ./zowe-mcp-server-0.x.y.tgz` (or use `npm run pack:server` to build and pack from your clone).
 
-The packed tarball **bundles all dependencies** (including workspace package `zowe-mcp-common` and file-based `zowex-sdk`) so it can be installed standalone without requiring the monorepo or external file dependencies. The `prepack` script automatically bundles these dependencies before packing, and `bundledDependencies` in `package.json` ensures npm includes them in the tarball.
+The packed tarball **bundles all dependencies** (including workspace package `zowe-mcp-common` and `@zowe/zowex-for-zowe-sdk`) so it can be installed standalone without requiring the monorepo or external file dependencies. The `prepack` script automatically bundles these dependencies before packing, and `bundledDependencies` in `package.json` ensures npm includes them in the tarball.
 
 Test airgapped/offline installation:
 
@@ -669,7 +670,6 @@ The test simulates an airgapped system using an empty cache, invalid registry (`
 | `npx @zowe/mcp-server init-mock --output <dir>` | Generate mock data |
 | `npx @zowe/mcp-server call-tool [--mock=<dir>] [<tool-name> [key=value ...]]` | Call a tool from the CLI |
 | `npm run sdk:release [-- version]` | Fetch latest (or specific) SDK release from Zowe Artifactory |
-| `npm run sdk:fallback` | Use in-repo fallback SDK (for CI and when nightly is unavailable) |
 | `npm run sdk:nightly` | Fetch latest nightly SDK build |
 | `npm run sdk:pr -- <pr-number>` | Fetch SDK from a specific PR build (requires `gh`) |
 | `npm run sdk:branch -- <branch>` | Fetch SDK from the latest successful build for a branch (requires `gh`) |

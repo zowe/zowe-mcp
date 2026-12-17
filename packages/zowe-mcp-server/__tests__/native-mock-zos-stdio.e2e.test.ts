@@ -130,6 +130,8 @@ describe('Zowe MCP Server (native backend against mock z/OS, stdio E2E)', () => 
       ],
       env: {
         ...process.env,
+        HOME: mock.sshHome,
+        USERPROFILE: mock.sshHome,
         // Force password auth so a developer's real ~/.ssh keys never interfere
         // with the mock's authorizedKeys catalog.
         ZOWE_MCP_DISABLE_SSH_KEY: '1',

@@ -10,134 +10,99 @@
  *
  */
 /**
- * Archive the zowex SDK build used for this release into dist/, alongside a provenance record.
- *
- * Why archive the tarball and not just the metadata: nightly snapshots are pruned from
- * Artifactory after roughly six weeks, so a released version's exact SDK would otherwise become
- * unobtainable. Copying it into the release assets makes every published release
- * self-contained and rebuildable long after the upstream snapshot is gone.
- *
- * Writes into the directory given as argv[2] (defaults to <repo>/dist):
- *   - <pin.filename>            the SDK tarball itself (picked up by the `dist/*.tgz` release asset glob)
- *   - zowex-provenance.json     what it is and where it came from
- *
+ * Archive the exact registry tarball and its provenance alongside each release.
  * Usage: node scripts/archive-zowex-sdk.js [distDir]
  */
-
-const fs = require('fs');
-const path = require('path');
-const crypto = require('crypto');
-const { execSync } = require('child_process');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const crypto = require('node:crypto');
+const { execFileSync } = require('node:child_process');
 
 const repoRoot = path.resolve(__dirname, '..');
-const pinPath = path.join(repoRoot, 'resources', 'zowex-pin.json');
 const distDir = path.resolve(process.argv[2] || path.join(repoRoot, 'dist'));
+const sdkName = '@zowe/zowex-for-zowe-sdk';
+const serverPkg = require('../packages/zowe-mcp-server/package.json');
+const { packages } = require('../package-lock.json');
+const sdk =
+  packages[`packages/zowe-mcp-server/node_modules/${sdkName}`] ??
+  packages[`node_modules/${sdkName}`];
 
-function sha256Buffer(buf) {
-  return crypto.createHash('sha256').update(buf).digest('hex');
+if (
+  !sdk?.integrity?.startsWith('sha512-') ||
+  !sdk.resolved?.startsWith('https://') ||
+  sdk.version !== serverPkg.dependencies[sdkName]
+) {
+  throw new Error(
+    `Expected an exact registry release of ${sdkName} in package.json and package-lock.json`
+  );
 }
 
-/**
- * Read a file, returning `undefined` when it does not exist.
- *
- * Read-and-catch rather than `existsSync` followed by `readFileSync`: the two-step form is a
- * check-then-use race (CodeQL js/file-system-race).
- */
-function readFileIfExists(filePath) {
-  try {
-    return fs.readFileSync(filePath);
-  } catch (err) {
-    if (err.code === 'ENOENT') return undefined;
-    throw err;
-  }
-}
-
-function fail(msg) {
-  console.error(`archive-zowex-sdk: ${msg}`);
-  process.exit(1);
-}
-
-/**
- * SHA-256 of the z/OS server binary bundled inside the SDK tarball. Recorded separately because
- * it is the artefact that actually runs on the mainframe, and it is what an operator would
- * compare against a deployed ~/.zowe-server/zowex.
- */
-function serverPaxSha256(tgzPath) {
-  const tmpDir = fs.mkdtempSync(path.join(require('os').tmpdir(), 'zowex-pax-'));
-  try {
-    execSync(`tar -xzf "${tgzPath}" -C "${tmpDir}" package/bin/server.pax.Z`, { stdio: 'ignore' });
-    const pax = readFileIfExists(path.join(tmpDir, 'package', 'bin', 'server.pax.Z'));
-    return pax === undefined ? null : sha256Buffer(pax);
-  } catch {
-    return null;
-  } finally {
-    fs.rmSync(tmpDir, { recursive: true, force: true });
-  }
+function sha256(bytes) {
+  return crypto.createHash('sha256').update(bytes).digest('hex');
 }
 
 function gitCommit() {
   try {
-    return execSync('git rev-parse HEAD', { cwd: repoRoot, encoding: 'utf8' }).trim();
+    return execFileSync('git', ['rev-parse', 'HEAD'], {
+      cwd: repoRoot,
+      encoding: 'utf8',
+      stdio: ['ignore', 'pipe', 'ignore'],
+    }).trim();
   } catch {
     return null;
   }
 }
 
-const pinRaw = readFileIfExists(pinPath);
-if (pinRaw === undefined) fail(`no pin file at ${pinPath}`);
-const pin = JSON.parse(pinRaw.toString('utf8'));
-
-const staged = path.join(repoRoot, 'resources', pin.filename);
-const stagedBytes = readFileIfExists(staged);
-if (stagedBytes === undefined) {
-  fail(
-    `pinned SDK is not staged at ${staged}.\n` +
-      '  Run `node scripts/sdk-switch.js pin` first (CI does this before installing).'
+// Use npm's registry configuration and cache. Verify the bytes against the
+// lockfile before extracting the server payload or publishing either asset.
+const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zowex-archive-'));
+try {
+  const filename = execFileSync(
+    'npm',
+    [
+      'pack',
+      sdk.resolved,
+      '--prefer-offline',
+      '--ignore-scripts',
+      '--silent',
+      '--pack-destination',
+      tmp,
+    ],
+    { cwd: repoRoot, encoding: 'utf8' }
+  ).trim();
+  const archive = path.join(tmp, filename);
+  const bytes = fs.readFileSync(archive);
+  const integrity = 'sha512-' + crypto.createHash('sha512').update(bytes).digest('base64');
+  if (integrity !== sdk.integrity) {
+    throw new Error(`Downloaded ${sdkName}@${sdk.version} does not match package-lock.json`);
+  }
+  execFileSync('tar', ['-xzf', archive, '-C', tmp, 'package/bin/server.pax.Z']);
+  const serverPax = fs.readFileSync(path.join(tmp, 'package', 'bin', 'server.pax.Z'));
+  const provenance = {
+    mcpServerVersion: serverPkg.version,
+    gitCommit: gitCommit(),
+    archivedAt: new Date().toISOString(),
+    sdk: {
+      package: sdkName,
+      version: sdk.version,
+      train: 'Release',
+      datestamp: null,
+      filename,
+      url: sdk.resolved,
+      integrity,
+      sha256: sha256(bytes),
+      serverPaxSha256: sha256(serverPax),
+    },
+    upstream: null,
+  };
+  fs.mkdirSync(distDir, { recursive: true });
+  fs.writeFileSync(path.join(distDir, filename), bytes);
+  fs.writeFileSync(
+    path.join(distDir, 'zowex-provenance.json'),
+    JSON.stringify(provenance, null, 2) + '\n'
   );
+  console.log(`Archived ${filename} and zowex-provenance.json in ${distDir}`);
+} finally {
+  fs.rmSync(tmp, { recursive: true, force: true });
 }
-
-// Re-verify rather than trust: this is the copy being published, and a release asset that does
-// not match its own recorded sha256 would be worse than no asset at all. Hashing the bytes we
-// already read (not re-reading the path) also means the check and the copy cannot disagree.
-const actual = sha256Buffer(stagedBytes);
-if (actual !== pin.sha256) {
-  fail(
-    `staged SDK checksum does not match the pin.\n  expected ${pin.sha256}\n  actual   ${actual}`
-  );
-}
-
-// mkdir -p is idempotent, so no existence check (and no check-then-use race).
-fs.mkdirSync(distDir, { recursive: true });
-fs.writeFileSync(path.join(distDir, pin.filename), stagedBytes);
-
-const serverPkg = JSON.parse(
-  fs.readFileSync(path.join(repoRoot, 'packages', 'zowe-mcp-server', 'package.json'), 'utf8')
-);
-
-const provenance = {
-  $comment:
-    'The zowex SDK build this release was compiled and tested against. The tarball is archived ' +
-    'next to this file because upstream nightly snapshots are pruned after roughly six weeks.',
-  mcpServerVersion: serverPkg.version,
-  gitCommit: gitCommit(),
-  archivedAt: new Date().toISOString(),
-  sdk: {
-    package: pin.package,
-    version: pin.version,
-    train: pin.train,
-    datestamp: pin.datestamp ?? null,
-    filename: pin.filename,
-    url: pin.url,
-    sha256: pin.sha256,
-    serverPaxSha256: serverPaxSha256(staged),
-  },
-  upstream: pin.upstream ?? null,
-};
-
-const provenancePath = path.join(distDir, 'zowex-provenance.json');
-fs.writeFileSync(provenancePath, JSON.stringify(provenance, null, 2) + '\n', 'utf8');
-
-console.log(`Archived zowex SDK: ${path.join(distDir, pin.filename)}`);
-console.log(`  sha256          ${pin.sha256}`);
-console.log(`  server.pax.Z    ${provenance.sdk.serverPaxSha256 ?? '(not found in tarball)'}`);
-console.log(`Wrote provenance:  ${provenancePath}`);

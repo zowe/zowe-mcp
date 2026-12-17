@@ -76,7 +76,7 @@ Gestell emphasizes pre-built workflows and z/OS reference docs; this repo emphas
 | **Vendor extension** | — | `vendor/<name>/` for CLI plugins, eval questions, e2e tests; auto-discovered; separates vendor content from `develop` |
 | **Docs** | DEV, REFERENCE, DEMO (e.g. VSAM demo) | Generated **mcp-reference.md** (Core + per-plugin sections), use-cases, AGENTS.md, presentations |
 | **License** | MIT | EPL-2.0 |
-| **CI / SDK** | — | CI with SDK fallback; `sdk:nightly`, `sdk:pr`, `sdk:local`, etc. |
+| **CI / SDK** | — | CI uses the published SDK from the npm lockfile. Development builds support `sdk:nightly`, `sdk:pr`, and `sdk:local`. |
 
 ---
 

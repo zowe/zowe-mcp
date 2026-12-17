@@ -18,6 +18,9 @@ All notable changes to the Zowe MCP extension will be documented in this file.
 - `openJobInEditor` now opens spool files with z/OSMF and SSH profiles. A spool file ID is still required.
 - When no folder is open, the extension saves the mock data directory in user settings.
 - SSH password requests and responses now log only the user, host and port.
+  Debug and trace output no longer includes a password fingerprint.
+- **Setting a mock data directory failed with "Unable to write to Workspace Settings because no workspace is opened"** when no folder was open in the editor. The extension now saves `zoweMCP.mockDataDirectory` to user settings in that case, falling back to workspace settings only when a workspace is open. [#107](https://github.com/zowe/zowe-mcp/issues/107)
+- **`openJobInEditor` could not open a spool file in Zowe Explorer** (the Zowe MCP log showed `stat failed`). The extension now finds the spool file under the name Zowe Explorer gives it, for both z/OSMF and Zowe Remote SSH profiles, and loads it before opening the editor. Opening a job without a spool file ID still fails; that part of the issue is open. [#147](https://github.com/zowe/zowe-mcp/issues/147)
 
 ### Other
 

@@ -56,15 +56,15 @@ function loadOrCreateStoreSalt(storeDir: string): Buffer {
   const path = join(storeDir, SALT_FILE);
   try {
     const existing = readFileSync(path);
-    if (existing.length >= 16) {
-      return existing;
-    }
-  } catch {
-    /* create below */
+    if (existing.length < 16) throw new Error('Invalid tenant store salt');
+    return existing;
+  } catch (e) {
+    // Never replace a damaged or inaccessible salt shared by all tenants.
+    if ((e as NodeJS.ErrnoException).code !== 'ENOENT') throw e;
   }
   const salt = randomBytes(16);
   mkdirSync(storeDir, { recursive: true, mode: 0o700 });
-  writeFileSync(path, salt, { mode: 0o600 });
+  writeFileSync(path, salt, { mode: 0o600, flag: 'wx' });
   return salt;
 }
 

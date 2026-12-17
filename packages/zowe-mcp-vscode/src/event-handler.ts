@@ -27,7 +27,6 @@ import type {
   ExtensionToServerEvent,
   ServerToExtensionEvent,
 } from '@zowe/mcp-server/dist/events.js';
-import * as crypto from 'crypto';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
@@ -244,12 +243,6 @@ async function openZoweUriInEditor(
   }
 }
 
-/** Hash of password for log correlation only; never log the plain password. */
-function passwordHash(password: string): string {
-  if (password === '') return '<empty>';
-  return crypto.createHash('sha256').update(password, 'utf8').digest('hex').slice(0, 16);
-}
-
 /**
  * Maps RFC 5424 syslog levels to VS Code LogOutputChannel methods.
  *
@@ -384,13 +377,10 @@ async function handleRequestPassword(
 ): Promise<void> {
   if (event.type !== 'request-password') return;
   const { user, host, port } = event.data;
-  const portNum = port ?? 22;
+  const connection = `user=${user} host=${host} port=${port ?? 22}`;
+  log.debug(`SSH password requested: ${connection}`);
   const key = getNativePasswordKey(user, host);
   let password = await options.context.secrets.get(key);
-  const hadStoredSecret = !!password;
-  log.debug(
-    `SSH password requested: user=${user} host=${host} port=${portNum} key=${key} hadStoredSecret=${hadStoredSecret}`
-  );
   if (!password) {
     password = await vscode.window.showInputBox({
       title: `Zowe MCP: Password for ${user}@${host}`,
@@ -404,9 +394,7 @@ async function handleRequestPassword(
     }
     await options.context.secrets.store(key, password);
   }
-  log.debug(
-    `SSH password sending to server: user=${user} host=${host} port=${portNum} passwordHash=${passwordHash(password)}`
-  );
+  log.debug(`SSH password sending to server: ${connection}`);
   options.sendEventToServers({
     type: 'password',
     data: { user, host, port, password },

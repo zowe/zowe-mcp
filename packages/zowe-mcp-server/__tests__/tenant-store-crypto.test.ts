@@ -10,7 +10,7 @@
  */
 
 import { createCipheriv, randomBytes, scryptSync } from 'node:crypto';
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync } from 'node:fs';
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -69,6 +69,20 @@ describe('tenant-store-crypto', () => {
       encryptTenantJsonUtf8('{"systems":[]}\n', storeDir);
       const saltPath = join(storeDir, '.tenant-store-salt');
       expect(statSync(saltPath).mode & 0o777).toBe(0o600);
+    });
+
+    it('preserves a truncated salt so the operator can restore it', () => {
+      storeDir = mkdtempSync(join(tmpdir(), 'zowe-mcp-store-'));
+      process.env.ZOWE_MCP_TENANT_STORE_KEY = 'test passphrase';
+      const enc = encryptTenantJsonUtf8('{"systems":[]}', storeDir);
+      const path = join(storeDir, '.tenant-store-salt');
+      const original = readFileSync(path);
+      clearTenantStoreEncryptionKeyCacheForTests();
+      writeFileSync(path, 'short');
+      expect(() => decryptTenantFileToUtf8(enc, storeDir)).toThrow('Invalid tenant store salt');
+      expect(readFileSync(path, 'utf8')).toBe('short');
+      writeFileSync(path, original);
+      expect(decryptTenantFileToUtf8(enc, storeDir)).toBe('{"systems":[]}');
     });
 
     it('different deployments derive different keys from the same passphrase', () => {

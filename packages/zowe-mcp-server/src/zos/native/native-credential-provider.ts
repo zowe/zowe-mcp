@@ -80,8 +80,8 @@ export interface NativeCredentialProviderOptions {
   /** When set, called after returning credentials that came from elicitation, so the extension can persist the password. */
   onElicitedPasswordUsed?: OnElicitedPasswordUsed;
   /**
-   * When true, never attempt SSH key authentication; always use the password flow.
-   * Standalone: set from ZOWE_MCP_DISABLE_SSH_KEY. VS Code: set when zoweMCP.preferSshKey is off.
+   * Skip SSH client key resolution entirely. HTTP JWT sessions always set this.
+   * Other modes honor ZOWE_MCP_DISABLE_SSH_KEY, including VS Code's preferSshKey setting.
    */
   disableSshKey?: boolean;
 }

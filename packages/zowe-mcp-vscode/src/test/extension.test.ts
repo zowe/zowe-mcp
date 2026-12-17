@@ -16,10 +16,12 @@
  * that the extension activates and registers the MCP server correctly.
  */
 
+import type { ExtensionToServerEvent } from '@zowe/mcp-server/dist/events.js';
 import * as assert from 'assert';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as vscode from 'vscode';
+import { handleServerEvent } from '../event-handler';
 import {
   buildServerConfig,
   pickConfigTarget,
@@ -126,6 +128,35 @@ suite('Zowe MCP VS Code Extension', () => {
         log.warn('Integration test: warn message');
         log.debug('Integration test: debug message');
       }, 'Writing to the log output channel should not throw');
+    });
+
+    test('SSH password requests log only connection details and send the stored password', async () => {
+      const connection = { user: 'TESTUSER', host: 'target.invalid', port: 2222 };
+      const password = 'test-only-password';
+      const messages: unknown[][] = [];
+      const log = {
+        debug(...args: unknown[]) {
+          messages.push(args);
+        },
+      } as vscode.LogOutputChannel;
+      const context = {
+        secrets: { get: () => Promise.resolve(password) },
+      } as unknown as vscode.ExtensionContext;
+
+      const reply = await new Promise<ExtensionToServerEvent>(resolve => {
+        handleServerEvent(
+          log,
+          { type: 'request-password', data: connection, timestamp: Date.now() },
+          { context, sendEventToServers: resolve }
+        );
+      });
+
+      assert.strictEqual(reply.type, 'password');
+      assert.deepStrictEqual(reply.data, { ...connection, password });
+      assert.deepStrictEqual(messages, [
+        ['SSH password requested: user=TESTUSER host=target.invalid port=2222'],
+        ['SSH password sending to server: user=TESTUSER host=target.invalid port=2222'],
+      ]);
     });
   });
 

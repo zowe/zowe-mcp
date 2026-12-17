@@ -39,6 +39,7 @@ import {
 } from 'node:fs';
 import { dirname, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 import yargs from 'yargs';
 import { hideBin } from 'yargs/helpers';
 import { loadJwtAuthConfigFromEnv, type TenantJwtClaims } from './auth/bearer-jwt.js';
@@ -54,11 +55,15 @@ import { connectExtensionClient, type ExtensionClient } from './extension-client
 import { tryParseLogLevel } from './log.js';
 import {
   appendTenantSystem,
-  loadTenantJobCards,
+  loadTenantConnectionsFile,
   loadTenantSystems,
   mergeTenantJobCard,
   removeTenantSystem,
+  saveTenantCliPluginProfiles,
+  tenantPluginProfiles,
   tenantStoreDirFromEnv,
+  TenantStoreError,
+  type TenantConnectionsFile,
 } from './persistence/tenant-connections-store.js';
 import type { CreateServerOptions, CreateServerResult, ZoweExplorerCallbacks } from './server.js';
 import { createServer, getLogger, getServer, SERVER_VERSION } from './server.js';
@@ -97,6 +102,30 @@ import type { NativeSetup } from './zos/native/load-native.js';
 import type { WaitablePasswordStoreLike } from './zos/native/native-credential-provider.js';
 import type { ZowexClientOptions } from './zos/native/ssh-client-cache.js';
 
+/** A configured, readable store. A missing file is a new tenant. */
+interface TenantSessionStore {
+  dir: string;
+  file: TenantConnectionsFile | null;
+}
+
+/** Keep this session's selection when possible. Never silently switch a removed target. */
+function applyPluginProfiles(state: CliPluginState, file: CliPluginProfilesFile): void {
+  const active = state.activeProfileId;
+  state.profilesByType.clear();
+  state.activeProfileId = new Map();
+  for (const [typeKey, entry] of Object.entries(file)) {
+    const profiles = entry.profiles ?? [];
+    state.profilesByType.set(typeKey, profiles);
+    if (active.has(typeKey)) {
+      const id = active.get(typeKey);
+      state.activeProfileId.set(typeKey, profiles.some(p => p.id === id) ? id : undefined);
+    } else if (entry.default) {
+      state.activeProfileId.set(typeKey, entry.default);
+    }
+  }
+  state._cliResultCache = undefined;
+}
+
 /** Merge startup connection strings with tenant file entries (dedupe, preserve order). */
 function mergeConnectionStrings(base: string[], extra: string[]): string[] {
   const seen = new Set<string>();
@@ -110,13 +139,6 @@ function mergeConnectionStrings(base: string[], extra: string[]): string[] {
     out.push(t);
   }
   return out;
-}
-
-/** True when both JWT issuer and JWKS URI are set (HTTP JWT auth will be enabled). */
-function hasJwtAuthConfigured(): boolean {
-  const i = process.env.ZOWE_MCP_JWT_ISSUER?.trim();
-  const j = process.env.ZOWE_MCP_JWKS_URI?.trim();
-  return !!i && !!j;
 }
 
 /** Response cache config from CLI or env (undefined = use server defaults). */
@@ -1176,10 +1198,24 @@ async function main(): Promise<void> {
     httpAllowNoAuth,
   } = parsed;
   const logger = getLogger();
+  // Use the same JWT configuration for native credential selection and the HTTP listener.
+  let httpJwtAuth: ReturnType<typeof loadJwtAuthConfigFromEnv>;
+  if (transport === 'http') {
+    try {
+      httpJwtAuth = loadJwtAuthConfigFromEnv();
+    } catch (e) {
+      logger.error(
+        'Invalid HTTP JWT auth environment (ZOWE_MCP_JWT_ISSUER / ZOWE_MCP_JWKS_URI)',
+        e
+      );
+      process.exit(1);
+    }
+  }
   const tenantPersistenceDir = tenantStoreDirFromEnv();
   const tenantNativeCache = new Map<string, NativeSetup>();
   const baseSystemsRef: { current: string[] } = { current: [] };
-  let getOrCreateTenantNativeSetup: ((sub: string) => NativeSetup) | undefined;
+  let getOrCreateTenantNativeSetup:
+    ((sub: string, store?: TenantSessionStore) => NativeSetup) | undefined;
   let addTenantNativeConnectionHandler:
     ((tenantSub: string, spec: string) => Promise<void>) | undefined;
   let removeTenantNativeConnectionHandler:
@@ -1218,8 +1254,6 @@ async function main(): Promise<void> {
   let serverOptions: CreateServerOptions | undefined;
   /** Set in native mode: jobCards from `--config` for per-tenant HTTP merge. */
   let bootstrapJobCardsForHttp: NativeConfig['jobCards'] | undefined;
-  /** Set in native mode: used for HTTP JWT job card connection keys when tenant setup is unavailable. */
-  let sharedNativeResolveJobCard: ((systemId: string, userId: string) => string) | undefined;
   let encodingOptionsRef: { current: EncodingOptions } | undefined;
   /** Set in native mode; used to pass server to elicitation callback after createServer (stdio only). */
   let serverRef: { current: CreateServerResult | null } | undefined;
@@ -1285,11 +1319,7 @@ async function main(): Promise<void> {
     }
     const extensionConnected = extensionClient?.connected === true;
     const allowEmptyBaseNative =
-      !extensionConnected &&
-      transport === 'http' &&
-      hasJwtAuthConfigured() &&
-      !!tenantPersistenceDir &&
-      systems.length === 0;
+      !extensionConnected && !!httpJwtAuth && !!tenantPersistenceDir && systems.length === 0;
     if (systems.length === 0 && !extensionConnected && !allowEmptyBaseNative) {
       logger.error(
         'Native mode requires at least one system when run standalone. Use --config <path> (JSON with "systems" array) or --system user@host (repeatable). For HTTP with JWT and ZOWE_MCP_TENANT_STORE_DIR, you may start with no base systems and use tenant store files or addZosConnection.'
@@ -1314,9 +1344,6 @@ async function main(): Promise<void> {
     serverRef = { current: null };
     const defaultNativeServerPath = '~/.zowe-server';
     const defaultResponseTimeout = 60;
-    // SSH key auth is preferred (most secure) and on by default. Disable via ZOWE_MCP_DISABLE_SSH_KEY;
-    // the VS Code extension sets this env var when its `zoweMCP.preferSshKey` setting is turned off.
-    const disableSshKey = isEnvFlagSet(process.env.ZOWE_MCP_DISABLE_SSH_KEY);
     const zowexOptionsRef = {
       current: {
         autoInstallZowex: parsed.zowexServerAutoInstall ?? true,
@@ -1342,18 +1369,19 @@ async function main(): Promise<void> {
           }),
         }
       : {};
-    const nativeSetup = loadNative({
-      systems,
+    const nativeLoadBase = {
       useEnvForPassword: !extensionConnected,
       passwordStore: nativePasswordStore,
       ...extensionCallbacks,
       ...standalonePasswordElicitation,
-      disableSshKey,
+      // Operator keys (including env overrides) are not bound to an OIDC subject.
+      // Skip resolution for every JWT session, including bootstrap and tenant-added systems.
+      disableSshKey: !!httpJwtAuth || isEnvFlagSet(process.env.ZOWE_MCP_DISABLE_SSH_KEY),
       autoInstallZowex: parsed.zowexServerAutoInstall ?? true,
       zowexServerPath: parsed.zowexServerPath,
       responseTimeout: parsed.zowexResponseTimeout ?? defaultResponseTimeout,
-    });
-    sharedNativeResolveJobCard = nativeSetup.resolveJobCardConnectionSpec;
+    };
+    const nativeSetup = loadNative({ ...nativeLoadBase, systems });
 
     const persistJobCardToConfig: CreateServerOptions['persistJobCard'] = configPath
       ? (connectionSpec: string, jobCard: string) => {
@@ -1394,29 +1422,23 @@ async function main(): Promise<void> {
       updateSystems: nativeSetup.updateSystems,
     };
     baseSystemsRef.current = systems;
-    if (zowex && transport === 'http' && hasJwtAuthConfigured()) {
-      const nativeLoadBase = {
-        useEnvForPassword: !extensionConnected,
-        passwordStore: nativePasswordStore,
-        ...extensionCallbacks,
-        ...standalonePasswordElicitation,
-        disableSshKey,
-        autoInstallZowex: parsed.zowexServerAutoInstall ?? true,
-        zowexServerPath: parsed.zowexServerPath,
-        responseTimeout: parsed.zowexResponseTimeout ?? defaultResponseTimeout,
-      };
+    if (httpJwtAuth) {
       // Every OIDC subject gets its own NativeSetup (backend, SSH client cache and
       // elicited-password cache) so one tenant can never reuse another tenant's
       // authenticated SSH sessions or cached passwords. Persistence of per-tenant
       // connections additionally requires ZOWE_MCP_TENANT_STORE_DIR.
-      getOrCreateTenantNativeSetup = (sub: string): NativeSetup => {
+      getOrCreateTenantNativeSetup = (sub, store): NativeSetup => {
         const key = tenantKeyFromSub(sub);
+        // Reconnect after repair must load the restored list, even if a previous session cached it.
+        if (tenantPersistenceDir && !store) {
+          tenantNativeCache.delete(key);
+          return loadNative({ ...nativeLoadBase, systems: baseSystemsRef.current });
+        }
         const hit = tenantNativeCache.get(key);
         if (hit) {
           return hit;
         }
-        const fromFile = tenantPersistenceDir ? loadTenantSystems(tenantPersistenceDir, sub) : [];
-        const merged = mergeConnectionStrings(baseSystemsRef.current, fromFile);
+        const merged = mergeConnectionStrings(baseSystemsRef.current, store?.file?.systems ?? []);
         const setup = loadNative({
           ...nativeLoadBase,
           systems: merged,
@@ -1425,17 +1447,7 @@ async function main(): Promise<void> {
         return setup;
       };
     }
-    if (zowex && tenantPersistenceDir && transport === 'http' && hasJwtAuthConfigured()) {
-      const nativeLoadBase = {
-        useEnvForPassword: !extensionConnected,
-        passwordStore: nativePasswordStore,
-        ...extensionCallbacks,
-        ...standalonePasswordElicitation,
-        disableSshKey,
-        autoInstallZowex: parsed.zowexServerAutoInstall ?? true,
-        zowexServerPath: parsed.zowexServerPath,
-        responseTimeout: parsed.zowexResponseTimeout ?? defaultResponseTimeout,
-      };
+    if (httpJwtAuth && tenantPersistenceDir) {
       addTenantNativeConnectionHandler = (tenantSub: string, spec: string): Promise<void> => {
         parseConnectionSpec(spec);
         appendTenantSystem(tenantPersistenceDir, tenantSub, spec);
@@ -1504,7 +1516,7 @@ async function main(): Promise<void> {
     });
   }
 
-  if (transport === 'http' && hasJwtAuthConfigured()) {
+  if (httpJwtAuth) {
     if (!zowex) {
       logger.notice(
         'addZosConnection is not registered: HTTP JWT + --mock has no z/OS SSH connections to add. Use --native/--zowex and ZOWE_MCP_TENANT_STORE_DIR to enable addZosConnection.'
@@ -1611,30 +1623,23 @@ async function main(): Promise<void> {
   /**
    * Builds a CliPluginState from a CliPluginProfilesFile.
    * Populates profilesByType and activeProfileId from the file.
-   * When the VS Code extension is connected, the password resolver sends a
+   * For local profiles when the VS Code extension is connected, the password resolver sends a
    * request-password event and waits for the response via cliPluginPasswordStore.
    * In standalone mode it falls back to ZOWE_MCP_PASSWORD_<USER>_<HOST> or ZOWE_MCP_CREDENTIALS.
    */
   function buildPluginState(
     profilesFile: CliPluginProfilesFile,
-    vsCodePasswordStore?: {
-      get(key: string): string | undefined;
-      waitFor(key: string, timeoutMs: number): Promise<string | undefined>;
-    }
+    tenant?: TenantJwtClaims
   ): CliPluginState {
     const state = createEmptyPluginState();
-    state.configSource = extensionClient?.connected ? 'vscode' : 'cli';
-    for (const [typeKey, typeData] of Object.entries(profilesFile)) {
-      state.profilesByType.set(typeKey, typeData.profiles ?? []);
-      if (typeData.default) {
-        state.activeProfileId.set(typeKey, typeData.default);
-      }
-    }
+    const editor = tenant ? undefined : extensionClient;
+    state.configSource = tenant ? 'tenant' : editor?.connected ? 'vscode' : 'cli';
+    applyPluginProfiles(state, profilesFile);
 
     // Wire VS Code notification callback (no-op in standalone mode)
-    if (extensionClient?.connected) {
+    if (editor?.connected) {
       state.sendNotification = (message, severity, settingsKey) => {
-        extensionClient.sendEvent({
+        editor.sendEvent({
           type: 'notification',
           data: { severity, message, settingsKey },
           timestamp: Date.now(),
@@ -1648,10 +1653,10 @@ async function main(): Promise<void> {
         const key = `${user}@${host}`;
 
         // VS Code mode: send request-password event; wait for the password event response
-        if (extensionClient?.connected && cliPluginPasswordStore) {
+        if (editor?.connected && cliPluginPasswordStore) {
           const cached = cliPluginPasswordStore.get(key);
           if (cached !== undefined) return cached;
-          extensionClient.sendEvent({
+          editor.sendEvent({
             type: 'request-password',
             data: { user, host },
             timestamp: Date.now(),
@@ -1659,14 +1664,6 @@ async function main(): Promise<void> {
           const pw = await cliPluginPasswordStore.waitFor(key, 120_000);
           if (pw !== undefined) return pw;
           throw new Error(`Password request for ${user}@${host} timed out or was cancelled.`);
-        }
-
-        // Legacy/parameter-based VS Code store (kept for external callers)
-        if (vsCodePasswordStore) {
-          const cached = vsCodePasswordStore.get(key);
-          if (cached !== undefined) return cached;
-          const pw = await vsCodePasswordStore.waitFor(key, 120_000);
-          if (pw !== undefined) return pw;
         }
 
         // Standalone mode (or VS Code fallback): env, ZOWE_MCP_CREDENTIALS, optional Vault KV
@@ -1701,12 +1698,11 @@ async function main(): Promise<void> {
    * Enables profile add/remove tools to persist to `zoweMCP.cliPluginConfiguration` (pipe event)
    * and/or the `--cli-plugin-configuration` JSON file.
    */
-  function wireCliPluginPersistence(
+  function wireLocalCliPluginPersistence(
     state: CliPluginState,
     pluginKey: string,
     connFile: string | undefined
   ): void {
-    state.pluginKey = pluginKey;
     state.persistConnectionFilePath = connFile;
     state.persistProfiles = (): Promise<void> => {
       const profilesFile = serializeCliPluginStateToProfilesFile(state);
@@ -1736,12 +1732,13 @@ async function main(): Promise<void> {
   /** Register all CLI plugin bridge tools on an already-created server. */
   function registerCliPlugins(
     server: ReturnType<typeof getServer>,
-    vsCodePasswordStore?: {
-      get(key: string): string | undefined;
-      waitFor(key: string, timeoutMs: number): Promise<string | undefined>;
-    },
-    statesByPlugin?: Map<string, CliPluginState>
+    tenant?: TenantJwtClaims,
+    store?: TenantSessionStore
   ): void {
+    const statesByPlugin = tenant
+      ? getOrCreateTenantCliPluginStates(tenant.sub)
+      : cliPluginStatesByPlugin;
+
     /** Sends a cli-plugin-active-profiles-changed event for the given plugin/state pair. */
     function sendActiveProfilesEvent(pluginName: string, state: CliPluginState): void {
       if (!extensionClient?.connected) return;
@@ -1763,25 +1760,59 @@ async function main(): Promise<void> {
       });
     }
 
-    // Explicit entries (--cli-plugin-yaml / --cli-plugin-connection-file pairs)
-    for (const entry of parsed.cliPlugins) {
-      let profilesFile: CliPluginProfilesFile = {};
-      if (entry.connectionFile) {
-        const raw = readFileSync(entry.connectionFile, 'utf-8');
-        profilesFile = JSON.parse(raw) as CliPluginProfilesFile;
+    function registerPlugin(
+      yamlPath: string,
+      connectionFile: string | undefined,
+      source: string
+    ): void {
+      const config = loadPluginYaml(yamlPath);
+      const { plugin } = config;
+      // The startup file seeds new tenants. Even an empty saved snapshot takes precedence.
+      let saved = store && tenantPluginProfiles(store.file, plugin);
+      const startupProfiles = (): CliPluginProfilesFile =>
+        connectionFile
+          ? (JSON.parse(readFileSync(connectionFile, 'utf-8')) as CliPluginProfilesFile)
+          : {};
+      const state = buildPluginState(saved ?? startupProfiles(), tenant);
+      state.pluginKey = plugin;
+      if (!tenant) {
+        wireLocalCliPluginPersistence(state, plugin, connectionFile);
+      } else if (store) {
+        const { dir } = store;
+        state.refreshProfiles = () => {
+          const file = loadTenantConnectionsFile(dir, tenant.sub);
+          const latest = tenantPluginProfiles(file, plugin);
+          if (isDeepStrictEqual(latest, saved)) return;
+          applyPluginProfiles(state, latest ?? startupProfiles());
+          saved = latest;
+        };
+        state.persistProfiles = () => {
+          const next = serializeCliPluginStateToProfilesFile(state);
+          saveTenantCliPluginProfiles(dir, tenant.sub, plugin, next, saved);
+          saved = next;
+          state._cliResultCache = undefined;
+          return Promise.resolve();
+        };
       }
-      const state = buildPluginState(profilesFile, vsCodePasswordStore);
-      const pluginConfig = loadPluginYaml(entry.yamlPath);
-      wireCliPluginPersistence(state, pluginConfig.plugin, entry.connectionFile);
-      loadCliBridgeTools(server, pluginConfig, state, logger);
-      statesByPlugin?.set(pluginConfig.plugin, state);
-      state.onActiveProfilesChanged = () => sendActiveProfilesEvent(pluginConfig.plugin, state);
-      sendActiveProfilesEvent(pluginConfig.plugin, state);
-      logger.info('CLI plugin bridge tools registered (explicit)', {
-        yamlPath: entry.yamlPath,
-        connectionFile: entry.connectionFile,
+      // Without a tenant store, persistProfiles stays unset and the loader skips add/remove.
+      loadCliBridgeTools(server, config, state, logger);
+      statesByPlugin.set(plugin, state);
+      if (!tenant) {
+        state.onActiveProfilesChanged = () => sendActiveProfilesEvent(plugin, state);
+        sendActiveProfilesEvent(plugin, state);
+      }
+      logger.info('CLI plugin bridge tools registered', {
+        plugin,
+        yamlPath,
+        source,
+        connectionFile,
         descVariant: process.env.ZOWE_MCP_CLI_DESC_VARIANT ?? 'optimized',
       });
+    }
+
+    // Explicit entries (--cli-plugin-yaml / --cli-plugin-connection-file pairs)
+    for (const entry of parsed.cliPlugins) {
+      registerPlugin(entry.yamlPath, entry.connectionFile, 'explicit');
     }
 
     // Collect plugin YAML files from built-in dir and vendor dirs
@@ -1838,27 +1869,7 @@ async function main(): Promise<void> {
         });
         continue;
       }
-      // Build state from profiles file (--cli-plugin-configuration map)
-      let profilesFile: CliPluginProfilesFile = {};
-      const connFile = parsed.cliPluginConfiguration[heuristicName];
-      if (connFile) {
-        const raw = readFileSync(connFile, 'utf-8');
-        profilesFile = JSON.parse(raw) as CliPluginProfilesFile;
-      }
-      const state = buildPluginState(profilesFile, vsCodePasswordStore);
-      const pluginConfig = loadPluginYaml(yamlPath);
-      wireCliPluginPersistence(state, pluginConfig.plugin, connFile);
-      loadCliBridgeTools(server, pluginConfig, state, logger);
-      statesByPlugin?.set(pluginConfig.plugin, state);
-      state.onActiveProfilesChanged = () => sendActiveProfilesEvent(pluginConfig.plugin, state);
-      sendActiveProfilesEvent(pluginConfig.plugin, state);
-      logger.info('CLI plugin bridge tools registered (auto-discovered)', {
-        plugin: pluginConfig.plugin,
-        yamlPath,
-        source,
-        connectionFile: connFile,
-        descVariant: process.env.ZOWE_MCP_CLI_DESC_VARIANT ?? 'optimized',
-      });
+      registerPlugin(yamlPath, parsed.cliPluginConfiguration[heuristicName], source);
     }
   }
 
@@ -1871,23 +1882,12 @@ async function main(): Promise<void> {
     if (zoweExplorerCallbacksRef.current && 'registerZoweExplorerTools' in created) {
       zoweExplorerToolsRegisteredRef.current = true;
     }
-    registerCliPlugins(server, undefined, cliPluginStatesByPlugin);
+    registerCliPlugins(server);
     await startStdio(server, logger);
   } else {
-    let httpJwtAuth: ReturnType<typeof loadJwtAuthConfigFromEnv>;
-    try {
-      httpJwtAuth = loadJwtAuthConfigFromEnv();
-    } catch (e) {
-      logger.error(
-        'Invalid HTTP JWT auth environment (ZOWE_MCP_JWT_ISSUER / ZOWE_MCP_JWKS_URI)',
-        e
-      );
-      process.exit(1);
-    }
-
     // Enforce explicit opt-in when running HTTP without JWT authentication.
     let httpBindHost = parsed.httpHost;
-    if (!hasJwtAuthConfigured()) {
+    if (!httpJwtAuth) {
       if (!httpAllowNoAuth) {
         logger.error(
           'HTTP transport started without authentication. ' +
@@ -1917,68 +1917,62 @@ async function main(): Promise<void> {
 
     const httpHandle = await startHttp(
       (tenant?: TenantJwtClaims) => {
-        const opts: CreateServerOptions | undefined = serverOptions
-          ? { ...serverOptions }
-          : undefined;
-        if (opts && zoweExplorerCallbacksRef.current) {
+        if (httpJwtAuth && !tenant?.sub) {
+          throw new Error('HTTP JWT sessions require a tenant subject');
+        }
+        const opts: CreateServerOptions = { ...serverOptions };
+        if (zoweExplorerCallbacksRef.current) {
           opts.openInZoweEditor = zoweExplorerCallbacksRef.current.openInZoweEditor;
           opts.openUssFileInZoweEditor = zoweExplorerCallbacksRef.current.openUssFileInZoweEditor;
           opts.openJobInZoweEditor = zoweExplorerCallbacksRef.current.openJobInZoweEditor;
         }
-        if (opts && tenant) {
+        let store: TenantSessionStore | undefined;
+        if (tenant) {
           opts.tenantSub = tenant.sub;
           opts.tenantEmail = tenant.email;
-        }
-        if (opts && tenant && sharedNativeResolveJobCard) {
-          const tenantJobStore = createWaitableJobCardStore();
-          if (bootstrapJobCardsForHttp) {
-            tenantJobStore.mergeFromObject(bootstrapJobCardsForHttp);
-          }
           if (tenantPersistenceDir) {
-            const tenantCards = loadTenantJobCards(tenantPersistenceDir, tenant.sub);
-            if (tenantCards) {
-              tenantJobStore.mergeFromObject(tenantCards);
+            try {
+              store = {
+                dir: tenantPersistenceDir,
+                file: loadTenantConnectionsFile(tenantPersistenceDir, tenant.sub),
+              };
+            } catch (e) {
+              if (!(e instanceof TenantStoreError)) throw e;
+              opts.tenantStoreWarning =
+                'Saved settings could not be loaded. This session uses startup defaults. ' +
+                'Connection and profile edits are disabled. New job cards last only for this session. ' +
+                e.message;
             }
           }
+        }
+        const sessionRef: { current: CreateServerResult | null } = { current: null };
+        if (tenant && getOrCreateTenantNativeSetup) {
+          const setup = getOrCreateTenantNativeSetup(tenant.sub, store);
+          opts.backend = setup.backend;
+          opts.systemRegistry = setup.systemRegistry;
+          opts.credentialProvider = setup.credentialProvider;
+          const tenantJobStore = createWaitableJobCardStore();
+          tenantJobStore.mergeFromObject(bootstrapJobCardsForHttp);
+          tenantJobStore.mergeFromObject(store?.file?.jobCards);
           opts.jobCardStore = tenantJobStore;
-          opts.resolveJobCardConnectionSpec = (systemId: string, userId: string) => {
-            if (getOrCreateTenantNativeSetup) {
-              return getOrCreateTenantNativeSetup(tenant.sub).resolveJobCardConnectionSpec(
-                systemId,
-                userId
-              );
-            }
-            return sharedNativeResolveJobCard(systemId, userId);
-          };
-          opts.elicitJobCard = createElicitJobCard(
-            tenantJobStore,
-            extensionClient,
-            serverRef,
-            logger
-          );
+          opts.resolveJobCardConnectionSpec = setup.resolveJobCardConnectionSpec;
+          opts.elicitJobCard = createElicitJobCard(tenantJobStore, undefined, sessionRef, logger);
           // Tenant-elicited job cards persist only to the tenant's own store — never to
           // the shared --config file, where they would become bootstrap defaults for
           // every other tenant after a restart (cross-tenant JOB-statement injection).
           opts.persistJobCard = (spec: string, card: string) => {
-            if (tenantPersistenceDir) {
-              try {
-                mergeTenantJobCard(tenantPersistenceDir, tenant.sub, spec, card);
-              } catch (e) {
-                logger.warning('Failed to persist job card to tenant store', {
-                  error: e instanceof Error ? e.message : String(e),
-                });
+            if (!tenantPersistenceDir) return;
+            try {
+              if (store) {
+                mergeTenantJobCard(store.dir, tenant.sub, spec, card);
+                return;
               }
+            } catch (e) {
+              if (!(e instanceof TenantStoreError)) throw e;
             }
+            return 'The job card could not be saved and is available only in this session. Contact the server operator.';
           };
-        }
-        if (opts && tenant && httpJwtAuth && getOrCreateTenantNativeSetup) {
-          // Per-tenant backend/credential isolation applies whether or not a tenant
-          // store is configured; connection add/remove additionally needs persistence.
-          const setup = getOrCreateTenantNativeSetup(tenant.sub);
-          opts.backend = setup.backend;
-          opts.systemRegistry = setup.systemRegistry;
-          opts.credentialProvider = setup.credentialProvider;
-          if (addTenantNativeConnectionHandler && removeTenantNativeConnectionHandler) {
+          if (store && addTenantNativeConnectionHandler && removeTenantNativeConnectionHandler) {
             opts.addTenantNativeConnection = async (spec: string) => {
               await addTenantNativeConnectionHandler(tenant.sub, spec);
             };
@@ -1988,12 +1982,9 @@ async function main(): Promise<void> {
           }
         }
         const result = createServer(opts);
+        sessionRef.current = result;
         const server = getServer(result);
-        const pluginMap =
-          httpJwtAuth && tenant
-            ? getOrCreateTenantCliPluginStates(tenantKeyFromSub(tenant.sub))
-            : cliPluginStatesByPlugin;
-        registerCliPlugins(server, undefined, pluginMap);
+        registerCliPlugins(server, tenant, store);
         return server;
       },
       port,

@@ -20,7 +20,7 @@ Smoke-test **SSH / Zowe Remote SSH** backend: connection string, password or sto
 ## Expected result
 
 - No fatal MCP error; `listDatasets` or `getContext` reflects an active system when appropriate.
-- Password is not echoed in chat; extension output may show `passwordHash` fragments only ([README](../../README.md#native-connections)).
+- The password stays out of chat and logs. At debug or trace level, the extension's SSH password request and send messages show only the user, host, and port. Forwarded server messages may include a [process-specific fingerprint](../../README.md#vs-code-extension).
 
 ## Failure notes
 

@@ -60,6 +60,8 @@ export interface ContextToolDeps {
   encodingOptions?: EncodingOptions;
   /** Active capability tier. When provided, getContext includes it in server info. */
   capabilityTier?: CapabilityTier;
+  /** Session-specific recovery instructions for an unreadable tenant store. */
+  tenantStoreWarning?: string;
   /**
    * When set (HTTP + JWT + tenant store), registers addZosConnection to append a connection and persist per OIDC sub.
    */
@@ -420,15 +422,16 @@ export function registerContextTools(
           : {}),
       };
 
+      const messages = deps.tenantStoreWarning ? [deps.tenantStoreWarning] : [];
       if (!hasBackend) {
-        const messages = [
+        messages.push(
           'No z/OS backend is configured. Only the "getContext" tool is available. ' +
             'To enable all z/OS tools, configure a backend:\n' +
             '  - Mock: VS Code — run "Zowe MCP: Generate Mock Data" or set "zoweMCP.mockDataDirectory"; ' +
             'Standalone — --mock <dir> or ZOWE_MCP_MOCK_DIR\n' +
             '  - Zowe Remote SSH / zowex: VS Code — set "zoweMCP.zowexConnections" (e.g. ["user@host"]); ' +
-            'Standalone — --zowex --system user@host (or --config <path>)',
-        ];
+            'Standalone — --zowex --system user@host (or --config <path>)'
+        );
         const payload: Record<string, unknown> = {
           server: serverInfo,
           activeSystem: null,
@@ -508,6 +511,7 @@ export function registerContextTools(
         activeSystem,
         allSystems,
         recentlyUsedSystems: recentlyUsed,
+        ...(messages.length > 0 ? { messages } : {}),
       };
       await progress.complete('done');
       return {

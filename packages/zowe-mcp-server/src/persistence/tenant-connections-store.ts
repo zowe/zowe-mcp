@@ -10,7 +10,7 @@
  */
 
 /**
- * Durable per-OIDC-sub z/OS connection list for shared HTTP deployments.
+ * Durable per-OIDC-sub z/OS connections, job cards and CLI plugin profiles for shared HTTP.
  *
  * When `ZOWE_MCP_TENANT_STORE_DIR` is set, each JWT `sub` has a JSON file with `user@host`
  * strings (written when **`addZosConnection`** runs; removed when **`removeZosConnection`** runs). Startup **`--config` / `--system`** lists
@@ -18,19 +18,50 @@
  */
 
 import { createHash } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { isDeepStrictEqual } from 'node:util';
+import { z } from 'zod';
 
-import { formatNormalizedConnectionSpec } from '../zos/native/connection-spec.js';
+import { Logger } from '../log.js';
+import type { CliPluginProfilesFile } from '../tools/cli-bridge/types.js';
+import {
+  formatNormalizedConnectionSpec,
+  parseConnectionSpecs,
+} from '../zos/native/connection-spec.js';
 import { decryptTenantFileToUtf8, encryptTenantJsonUtf8 } from './tenant-store-crypto.js';
 
-export interface TenantConnectionsFile {
-  /** Connection specs (same format as native config `systems`). */
-  systems: string[];
-  /** Optional per-connection job card text (same keys as native `jobCards`). */
-  jobCards?: Record<string, string>;
-  /** ISO timestamp when last written. */
-  updatedAt?: string;
+const profileType = z.looseObject({
+  profiles: z.array(
+    z.object({ id: z.string() }).catchall(z.union([z.string(), z.number(), z.boolean()]))
+  ),
+  default: z.string().optional(),
+});
+const pluginProfiles: z.ZodType<CliPluginProfilesFile> = z.record(z.string(), profileType);
+const tenantFile = z.looseObject({
+  systems: z.array(z.string()),
+  jobCards: z.record(z.string(), z.string()).optional(),
+  cliPluginProfiles: z.record(z.string(), pluginProfiles).optional(),
+  updatedAt: z.string().optional(),
+});
+export type TenantConnectionsFile = z.infer<typeof tenantFile>;
+
+// Never attach this logger to an MCP client. Even parser messages can include tenant data.
+const operatorLog = new Logger({ name: 'tenant-store' });
+export class TenantStoreError extends Error {
+  constructor(sub: string, operation: string, cause: unknown) {
+    super(
+      'Your tenant store is unavailable. Contact the server operator and reconnect after recovery.'
+    );
+    operatorLog.error(
+      'Tenant store operation failed. Check file permissions, encryption key, salt and backups.',
+      {
+        tenant: tenantFileBaseFromSub(sub),
+        operation,
+        code: (cause as NodeJS.ErrnoException)?.code,
+      }
+    );
+  }
 }
 
 /** Directory from `ZOWE_MCP_TENANT_STORE_DIR`, or undefined to disable persistence. */
@@ -49,27 +80,32 @@ function tenantFilePath(storeDir: string, sub: string): string {
   return join(storeDir, `${tenantFileBaseFromSub(sub)}.json`);
 }
 
-/**
- * Loads the full tenant JSON (systems + optional jobCards). Returns null if missing or invalid.
- */
+/** Only a missing file is empty. Never overwrite data we cannot read. */
 export function loadTenantConnectionsFile(
   storeDir: string,
   sub: string
 ): TenantConnectionsFile | null {
-  const path = tenantFilePath(storeDir, sub);
-  if (!existsSync(path)) {
-    return null;
-  }
+  let buf: Buffer;
   try {
-    const buf = readFileSync(path);
-    const raw = decryptTenantFileToUtf8(buf, storeDir);
-    const data = JSON.parse(raw) as TenantConnectionsFile;
-    if (!data || !Array.isArray(data.systems)) {
+    buf = readFileSync(tenantFilePath(storeDir, sub));
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') {
       return null;
     }
+    throw new TenantStoreError(sub, 'read', e);
+  }
+  let json: string;
+  try {
+    json = decryptTenantFileToUtf8(buf, storeDir);
+  } catch (e) {
+    throw new TenantStoreError(sub, 'decrypt', e);
+  }
+  try {
+    const data = tenantFile.parse(JSON.parse(json));
+    parseConnectionSpecs(data.systems);
     return data;
-  } catch {
-    return null;
+  } catch (e) {
+    throw new TenantStoreError(sub, 'parse', e);
   }
 }
 
@@ -78,19 +114,23 @@ function writeTenantConnectionsFile(
   sub: string,
   payload: TenantConnectionsFile
 ): void {
-  // Owner-only permissions: files hold connection specs (user@host) and job cards.
-  mkdirSync(storeDir, { recursive: true, mode: 0o700 });
-  const path = tenantFilePath(storeDir, sub);
-  const outPayload: TenantConnectionsFile = {
-    ...payload,
-    systems: [...new Set(payload.systems.map(s => s.trim()).filter(Boolean))],
-    updatedAt: new Date().toISOString(),
-  };
-  const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
-  const body = `${JSON.stringify(outPayload, null, 2)}\n`;
-  const out = encryptTenantJsonUtf8(body, storeDir);
-  writeFileSync(tmp, out, { mode: 0o600 });
-  renameSync(tmp, path);
+  try {
+    // Owner-only permissions for connection specs, job cards and CLI profiles.
+    mkdirSync(storeDir, { recursive: true, mode: 0o700 });
+    const path = tenantFilePath(storeDir, sub);
+    const outPayload: TenantConnectionsFile = {
+      ...payload,
+      systems: [...new Set(payload.systems.map(s => s.trim()).filter(Boolean))],
+      updatedAt: new Date().toISOString(),
+    };
+    const tmp = `${path}.${process.pid}.${Date.now()}.tmp`;
+    const body = `${JSON.stringify(outPayload, null, 2)}\n`;
+    const out = encryptTenantJsonUtf8(body, storeDir);
+    writeFileSync(tmp, out, { mode: 0o600 });
+    renameSync(tmp, path);
+  } catch (e) {
+    throw new TenantStoreError(sub, 'write', e);
+  }
 }
 
 export function loadTenantSystems(storeDir: string, sub: string): string[] {
@@ -122,10 +162,7 @@ export function loadTenantJobCards(
 
 export function saveTenantSystems(storeDir: string, sub: string, systems: string[]): void {
   const existing = loadTenantConnectionsFile(storeDir, sub);
-  writeTenantConnectionsFile(storeDir, sub, {
-    systems,
-    jobCards: existing?.jobCards,
-  });
+  writeTenantConnectionsFile(storeDir, sub, { ...existing, systems });
 }
 
 /**
@@ -143,11 +180,39 @@ export function mergeTenantJobCard(
     return;
   }
   const existing = loadTenantConnectionsFile(storeDir, sub);
-  const systems = existing?.systems?.length
-    ? existing.systems.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
-    : [];
+  const systems = existing?.systems ?? [];
   const jobCards = { ...(existing?.jobCards ?? {}), [spec]: card };
-  writeTenantConnectionsFile(storeDir, sub, { systems, jobCards });
+  writeTenantConnectionsFile(storeDir, sub, { ...existing, systems, jobCards });
+}
+
+/** An empty snapshot is distinct from a plugin that still uses startup defaults. */
+export function tenantPluginProfiles(
+  file: TenantConnectionsFile | null,
+  plugin: string
+): CliPluginProfilesFile | undefined {
+  const plugins = file?.cliPluginProfiles;
+  return plugins && Object.hasOwn(plugins, plugin) ? plugins[plugin] : undefined;
+}
+
+/** Save one plugin without overwriting another session's changes to the same plugin. */
+export function saveTenantCliPluginProfiles(
+  storeDir: string,
+  sub: string,
+  plugin: string,
+  profiles: CliPluginProfilesFile,
+  previous: CliPluginProfilesFile | undefined
+): void {
+  const existing = loadTenantConnectionsFile(storeDir, sub) ?? { systems: [] };
+  const current = tenantPluginProfiles(existing, plugin);
+  if (!isDeepStrictEqual(current, previous)) {
+    throw new Error(
+      'CLI profiles changed in another session. List the profiles and retry your edit.'
+    );
+  }
+  writeTenantConnectionsFile(storeDir, sub, {
+    ...existing,
+    cliPluginProfiles: { ...existing.cliPluginProfiles, [plugin]: profiles },
+  });
 }
 
 /** Append one connection spec if not already present, then save. */

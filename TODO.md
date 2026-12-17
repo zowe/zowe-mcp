@@ -101,6 +101,16 @@ Ideas inspired by [Gestell-AI/zowe-mcp](https://github.com/Gestell-AI/zowe-mcp) 
 - **HTTPS and reverse proxies**: **Preferred production pattern**: terminate **TLS at a reverse proxy** (e.g. **nginx**, HAProxy, cloud load balancer) and forward to the Node process over **plain HTTP** on localhost or an internal network. The MCP server should **not** need built-in TLS for typical deployments if the proxy sets **`X-Forwarded-Proto`** / **`Host`** (OAuth discovery already considers `X-Forwarded-Proto` when building the protected-resource URL unless `ZOWE_MCP_OAUTH_RESOURCE` is set — see `src/transports/http.ts`). Operators must set **`ZOWE_MCP_PUBLIC_BASE_URL`** (and often **`ZOWE_MCP_OAUTH_RESOURCE`**) to the **public** `https://` URL clients use (password elicitation and OAuth metadata). Document any proxy header requirements per environment.
 - **HTTP session cleanup**: Consider session timeout or max-session limits so long-lived or abandoned sessions do not accumulate indefinitely.
 
+### Tenant storage and CLI profiles — technical preview follow-up
+
+During the technical preview, HTTP JWT sessions reread the tenant file before each CLI profile operation and command. Each window keeps its own active selection and working context.
+
+- [ ] **Prevent lost updates across replicas.** Two processes can both pass the profile conflict check before either writes. Test simultaneous updates to profiles, connections and job cards for the same OIDC `sub`. Compare cross-process locking with transactional storage before scaling to multiple writers.
+- [ ] **Test storage outages and recovery.** Exercise transient failures during active sessions, permission changes, key rotation and backup restores. Verify that unreadable files survive, users know when job cards are session-only, and reconnecting after repair restores access.
+- [ ] **Handle target changes across windows.** Removing an active profile already clears the other window's selection on refresh. Decide whether to require reselection when a profile ID stays the same but its host, port or user changes.
+- [ ] **Measure the cost of refreshing profiles.** Benchmark local and network storage as tenant files grow. Measure how synchronous reads, decryption and parsing of the entire file affect other tenants' latency. Use the results to evaluate asynchronous I/O, caching or separate storage for profiles.
+- [ ] **Re-evaluate CLI plugin profile export and synchronization.** Consider explicit export from Zowe Explorer or Zowe CLI team configuration. Exclude credentials, preserve tenant isolation and keep operator startup files read-only.
+
 ## Documentation & Maintenance
 
 - ✅ **CI-driven release pipeline (phase 1)**: Releases are now built and published by CI ([`.github/workflows/release.yml`](.github/workflows/release.yml) + [Octorelease](https://github.com/zowe-actions/octorelease)) from a reviewed release PR instead of a developer's laptop. See [docs/release-process.md](docs/release-process.md). Later phases (npm, VS Code Marketplace/Open VSX, MCP registry publish, `ZOWE_ROBOT_TOKEN` hardening) are documented there but not yet implemented.

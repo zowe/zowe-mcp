@@ -305,8 +305,11 @@ port to that file. For HTTP deployments, use the MCP service account's
 
 #### Authentication (in order of preference)
 
-The server authenticates each connection in this order, automatically falling
-back to the next method when one is unavailable or fails:
+**HTTP with JWT validation** always skips SSH client keys, including keys set
+through environment variables. This applies to startup systems and connections
+added by tenants, with or without a tenant store. See [HTTP authentication](docs/mcp-authentication-oauth.md#zos-credentials-ssh--native-backend).
+
+For local stdio connections, the server tries the following methods in order.
 
 **SSH key → password env var → Vault KV → interactive prompt.**
 
@@ -368,17 +371,11 @@ back. Passwords are stored under the shared Zowe OSS key
 `zowe.ssh.password.<user>.<hostNormalized>` so other Zowe extensions can reuse
 them. If a password is invalid the extension deletes it from storage.
 
-Server and extension logs include a **passwordHash** (first 16 hex characters of
-SHA-256 of the password in UTF-8) so you can correlate log lines without
-exposing the password. To verify or reproduce the hash from the command line
-(use `-n` so no newline is included):
-
-```bash
-echo -n 'YOUR_EXACT_PASSWORD' | sha256sum
-```
-
-Take the first 16 characters of the output; they should match the `passwordHash`
-in the logs when the same password is used.
+The extension's SSH password request and send logs include only the user, host,
+and port. The Zowe MCP output channel also displays messages forwarded from the
+server. Server debug messages may include a `passwordHash` fingerprint derived
+with PBKDF2 and a random salt kept in memory for the life of that server process.
+Use it only to correlate events within the same server run.
 
 You cannot use both mock mode and native mode; if both are configured, native
 wins.

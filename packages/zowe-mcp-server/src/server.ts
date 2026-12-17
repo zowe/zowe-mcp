@@ -233,6 +233,8 @@ export interface CreateServerOptions {
   tenantSub?: string;
   /** Optional email claim when using JWT-backed HTTP. */
   tenantEmail?: string;
+  /** Safe recovery instructions when this session could not load its saved settings. */
+  tenantStoreWarning?: string;
   /**
    * When set (HTTP + JWT + `ZOWE_MCP_TENANT_STORE_DIR`), registers `addZosConnection` to append
    * a `user@host` spec to the tenant file and refresh the in-memory connection list.
@@ -257,9 +259,9 @@ export interface CreateServerOptions {
     port: number;
   }) => Promise<string | undefined>;
   /**
-   * After a successful elicitation, persist the card (e.g. tenant file or `--config` JSON).
+   * Persist an elicited card and optionally return a warning for the submitter.
    */
-  persistJobCard?: (connectionSpec: string, jobCard: string) => void;
+  persistJobCard?: (connectionSpec: string, jobCard: string) => void | string;
   /**
    * When provided, populated during tool registration with each tool's resource effect level.
    * Used by doc generation to produce the capability tiers section.
@@ -350,7 +352,8 @@ export function createServer(options?: CreateServerOptions): CreateServerResult 
         SERVER_INSTRUCTIONS +
         (isDataMarkingEnabled() ? '\n\n' + DATA_TRUST_BOUNDARY_INSTRUCTIONS : '') +
         '\n\n' +
-        buildCapabilityInstructions(capabilityTier, getMcpDeploymentMode()),
+        buildCapabilityInstructions(capabilityTier, getMcpDeploymentMode()) +
+        (options?.tenantStoreWarning ? '\n\n' + options.tenantStoreWarning : ''),
     }
   );
 
@@ -465,6 +468,7 @@ export function createServer(options?: CreateServerOptions): CreateServerResult 
         capabilityTier,
         addTenantNativeConnection: options.addTenantNativeConnection,
         removeTenantNativeConnection: options.removeTenantNativeConnection,
+        tenantStoreWarning: options.tenantStoreWarning,
       },
       logger
     );
@@ -608,6 +612,7 @@ export function createServer(options?: CreateServerOptions): CreateServerResult 
       {
         serverVersion: SERVER_VERSION,
         backendKind: null,
+        tenantStoreWarning: options?.tenantStoreWarning,
         capabilityTier,
       },
       logger

@@ -109,8 +109,8 @@ export interface JobToolDeps {
     host: string;
     port: number;
   }) => Promise<string | undefined>;
-  /** Persist elicited card (tenant file, native config). */
-  persistJobCard?: (connectionSpec: string, jobCard: string) => void;
+  /** Return a warning if the elicited card is only available for this session. */
+  persistJobCard?: (connectionSpec: string, jobCard: string) => void | string;
   mcpServer: McpServer;
 }
 
@@ -383,7 +383,8 @@ export function registerJobTools(server: McpServer, deps: JobToolDeps, logger: L
             if (elicited?.trim()) {
               template = elicited.trim();
               deps.jobCardStore.set(connectionSpec, template);
-              deps.persistJobCard?.(connectionSpec, template);
+              const warning = deps.persistJobCard?.(connectionSpec, template);
+              if (warning) messages.push(warning);
             }
           }
           if (!template) {

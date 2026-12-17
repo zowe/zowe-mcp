@@ -684,7 +684,9 @@ function registerProfileMutationTools(
   }
   if (!state.persistProfiles) {
     log.warning(
-      'Profile add/remove tools are declared in YAML but persistProfiles is not configured; skipping',
+      state.configSource === 'tenant'
+        ? 'Skipping profile add/remove tools because tenant storage is unavailable.'
+        : 'Profile add/remove tools are declared in YAML but persistProfiles is not configured; skipping',
       {
         plugin: config.plugin,
         typeKey,
@@ -697,7 +699,10 @@ function registerProfileMutationTools(
   const persist = state.persistProfiles;
 
   if (typeDef.toolAddProfileName) {
-    const addDesc = `Adds a new ${typeDef.name} profile with a unique id and persists it to VS Code settings (zoweMCP.cliPluginConfiguration) or the CLI --cli-plugin-configuration file. Sets the new profile as active. Passwords are never stored in profiles; use ZOWE_MCP_PASSWORD_* or ZOWE_MCP_CREDENTIALS.`;
+    const addDesc =
+      state.configSource === 'tenant'
+        ? `Adds a new ${typeDef.name} profile with a unique id to your tenant store and makes it active. Passwords are never stored in profiles.`
+        : `Adds a new ${typeDef.name} profile with a unique id and persists it to VS Code settings (zoweMCP.cliPluginConfiguration) or the CLI --cli-plugin-configuration file. Sets the new profile as active. Passwords are never stored in profiles; use ZOWE_MCP_PASSWORD_* or ZOWE_MCP_CREDENTIALS.`;
     const shape: Record<string, z.ZodTypeAny> = {
       profileId: z.string().min(1).describe('Unique id for this profile (e.g. prod, dev).'),
     };
@@ -716,6 +721,7 @@ function registerProfileMutationTools(
         _meta: { resourceEffectLevel: ResourceEffect.NONE },
       },
       async (args: Record<string, unknown>) => {
+        state.refreshProfiles?.();
         const profileId = profileArgToString(args.profileId);
         if (!profileId) {
           return {
@@ -857,6 +863,7 @@ function registerProfileMutationTools(
         _meta: { resourceEffectLevel: ResourceEffect.NONE },
       },
       async (args: Record<string, unknown>) => {
+        state.refreshProfiles?.();
         const profileId = profileArgToString(args.profileId);
         if (!profileId) {
           return {
@@ -982,6 +989,7 @@ function registerProfileTools(
         _meta: { resourceEffectLevel: ResourceEffect.NONE },
       },
       () => {
+        state.refreshProfiles?.();
         const profiles = (state.profilesByType.get(typeKey) ?? []).map(p => {
           const display: Record<string, unknown> = { id: p.id };
           for (const field of typeDef.fields) {
@@ -1030,6 +1038,7 @@ function registerProfileTools(
           _meta: { resourceEffectLevel: ResourceEffect.NONE },
         },
         (args: Record<string, unknown>) => {
+          state.refreshProfiles?.();
           const id = args[idParamName] as string;
           const profiles = state.profilesByType.get(typeKey) ?? [];
           const profile = profiles.find(p => p.id === id);
@@ -1091,6 +1100,7 @@ function registerProfileTools(
           _meta: { resourceEffectLevel: ResourceEffect.NONE },
         },
         (args: Record<string, unknown>) => {
+          state.refreshProfiles?.();
           // Start fresh (no args = clear)
           const newContext: Record<string, string | undefined> = {};
 
@@ -1181,15 +1191,19 @@ function buildConnectionSummary(
 
 /**
  * Returns a remediation hint that tells the user where to look to fix a failed
- * CLI invocation.  The hint is context-aware: it references VS Code settings when
- * the plugin configuration came from the VS Code extension, and the CLI config
- * file otherwise.
+ * CLI invocation. The hint depends on the source of the plugin configuration.
  *
  * The returned string is placed in the "suggestion" field of the error payload
  * alongside "stop": true so LLM agents know not to retry.
  */
 function buildRemediationHint(state: CliPluginState, pluginName?: string): string {
   const plugin = pluginName ? `${pluginName} ` : '';
+  if (state.configSource === 'tenant') {
+    return (
+      `This is a configuration error — do NOT retry this or other ${plugin}tools. ` +
+      `Check the active ${plugin}profile's host, port and protocol. Contact the server operator if you need help.`
+    );
+  }
   if (state.configSource === 'vscode') {
     return (
       `This is a configuration error — do NOT retry this or other ${plugin}tools. ` +
@@ -1617,6 +1631,7 @@ function registerPluginTool(
       },
     },
     async (args: Record<string, unknown>) => {
+      state.refreshProfiles?.();
       const toolLog = log.child(toolDef.toolName);
       toolLog.debug('Tool called', { args });
 
@@ -1893,9 +1908,11 @@ export function loadCliBridgeTools(
   }
 
   let profileToolCount = Object.keys(pluginConfig.profiles ?? {}).length * 2;
-  for (const t of Object.values(pluginConfig.profiles ?? {})) {
-    if (t.toolAddProfileName) profileToolCount++;
-    if (t.toolRemoveProfileName) profileToolCount++;
+  if (state.persistProfiles) {
+    for (const t of Object.values(pluginConfig.profiles ?? {})) {
+      if (t.toolAddProfileName) profileToolCount++;
+      if (t.toolRemoveProfileName) profileToolCount++;
+    }
   }
   log.info(
     `Registered ${pluginConfig.tools.length} CLI bridge tools + ${profileToolCount} profile management tools from plugin YAML`,

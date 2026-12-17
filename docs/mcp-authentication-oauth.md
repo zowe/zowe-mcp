@@ -73,7 +73,17 @@ When issuer and JWKS are set, the HTTP transport exposes **OAuth protected resou
 
 For **multi-user** shared HTTP deployments, Bearer JWT validation (gateway or in-process) gives a stable per-user identity (`sub`). **VPN or network perimeter alone** does not establish end-user identity at the MCP layer. Undifferentiated shared secrets or ad-hoc identity headers are **not** adequate for multi-tenant service. **mTLS** may be added later as an additional binding.
 
-**Multi-session HTTP:** Each client session uses Streamable HTTP; state is scoped per session. With JWT + **`ZOWE_MCP_TENANT_STORE_DIR`**, per-user connection lists are isolated on disk (see [AGENTS.md](../AGENTS.md), tenant persistence).
+**Multi-session HTTP** uses a separate MCP session for each client. With JWT validation enabled, set **`ZOWE_MCP_TENANT_STORE_DIR`** to persist native connections, job cards and CLI plugin profiles in a separate file for each OIDC `sub`. Set **`ZOWE_MCP_TENANT_STORE_KEY`** to encrypt those files.
+
+**CLI plugin profiles** start with the defaults from `--cli-plugin-configuration` or `--cli-plugin-connection-file` on the server. These files are read-only in HTTP JWT mode. The first add or remove saves a private copy of that plugin's profiles for the signed-in user. Later sessions load the saved copy, even if the user removed every profile. The server does not import profiles from the client's Zowe Explorer cache or Zowe CLI team configuration.
+
+Each profile operation and CLI command reads the latest saved profiles. Each window keeps its own active selection and context. If another window removes the active profile, select a new one before running a command. If two edits conflict, list the profiles and retry the edit.
+
+**Tenant store recovery.** A missing file is normal for a new user. If the server cannot read, decrypt or parse an existing file, it preserves the file and starts that session with the operator's defaults. Initialization and `getContext` report the problem. The server omits connection and profile add/remove tools for that session. Newly supplied job cards remain in memory for the session, and `submitJob` warns when it cannot save one.
+
+Operators can use the hashed tenant filename and failed operation in the server log to check file permissions, the original `ZOWE_MCP_TENANT_STORE_KEY` and, for passphrases, the matching `.tenant-store-salt`. Restore damaged files from a backup. Restart the server after correcting key or salt settings, then reconnect the affected client.
+
+Without **`ZOWE_MCP_TENANT_STORE_DIR`**, HTTP JWT sessions can list and select profiles. The server omits the profile add and remove tools. Tenant edits never update the operator's VS Code settings.
 
 Local and lab setup: [dev-oidc-tinyauth.md](./dev-oidc-tinyauth.md), [remote-dev-keycloak.md](./remote-dev-keycloak.md) (Keycloak + HTTPS MCP + native z/OS).
 
@@ -146,7 +156,9 @@ When a user installs a **remote HTTP** server from the gallery, VS Code can **pr
 
 The native backend uses **Zowe Remote SSH** (`zowex-sdk` over SSH). There is **no OAuth** on the wire to z/OS.
 
-**Precedence (standalone / server-side resolution)** is implemented in [`connection-spec.ts`](../packages/zowe-mcp-server/src/zos/native/connection-spec.ts): per-connection env vars, then **`ZOWE_MCP_CREDENTIALS`** JSON map, optional **HashiCorp Vault KV**, then MCP elicitation when enabled.
+**HTTP with JWT validation always disables SSH client key authentication.** The native backend skips `~/.ssh/config` identities, default `~/.ssh/id_*` files, `ZOWE_MCP_PRIVATE_KEY_*` and `ZOWE_MCP_KEY_PASSPHRASE_*`. Setting `ZOWE_MCP_DISABLE_SSH_KEY=0` cannot enable them. This applies to startup connections and tenant-added connections regardless of whether a tenant store is configured. SSH server host key verification is unchanged.
+
+**Standalone password resolution** checks per-connection environment variables, the **`ZOWE_MCP_CREDENTIALS`** JSON map, optional **HashiCorp Vault KV**, then MCP elicitation when enabled. The environment and Vault lookups use the z/OS connection spec, so they do not distinguish OIDC subjects using the same spec.
 
 **Registry-friendly env var:** **`ZOWE_MCP_CREDENTIALS`** maps `user@host` (or `user@host:port`) strings to passwords in one JSON object — fits static `server.json` `environmentVariables` and gallery secret prompts. The dynamic pattern **`ZOWE_MCP_PASSWORD_<USER>_<HOST>`** cannot be fully enumerated in metadata; document it in prose or use the JSON map.
 

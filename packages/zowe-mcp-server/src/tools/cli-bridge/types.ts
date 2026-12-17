@@ -142,8 +142,8 @@ export interface ProfileTypeDef {
   setDescriptions?: DescriptionVariants;
   /**
    * When set, registers an MCP tool that adds a named profile of this type, validates
-   * fields, and persists (VS Code `zoweMCP.cliPluginConfiguration` and/or the
-   * `--cli-plugin-configuration` file). Omit when profile lists are static.
+   * fields, and persists via `CliPluginState.persistProfiles` when available.
+   * Omit when profile lists are static.
    */
   toolAddProfileName?: string;
   /**
@@ -592,8 +592,9 @@ export interface CliPluginState {
    * Used to tailor remediation hints in error messages:
    * - 'vscode' — configuration arrived via the VS Code extension pipe (zoweMCP.cliPluginConfiguration)
    * - 'cli'    — configuration came from a file passed via --cli-plugin-configuration / mcp.json
+   * - 'tenant' — HTTP JWT session with read-only startup defaults and optional tenant storage
    */
-  configSource?: 'vscode' | 'cli';
+  configSource?: 'vscode' | 'cli' | 'tenant';
   /**
    * When set (VS Code mode only), sends a notification to the VS Code extension so the user
    * sees a native error dialog in addition to the in-chat error message.
@@ -613,10 +614,12 @@ export interface CliPluginState {
    * this plugin instance.  Created on first use by `registerPluginTool()`.
    */
   _cliResultCache?: import('../../zos/response-cache.js').ResponseCache;
+  /** Reload persisted tenant profiles before resolving or editing them in this session. */
+  refreshProfiles?: () => void;
   /**
    * Persists the current {@link profilesByType} / {@link activeProfileId} to
-   * `zoweMCP.cliPluginConfiguration` (when the VS Code extension is connected) and/or
-   * the file passed with `--cli-plugin-configuration`. Set by the server entry point.
+   * the tenant store for HTTP JWT sessions, or to VS Code settings and/or the
+   * startup file for local sessions. Omit to disable profile add/remove tools.
    */
   persistProfiles?: () => Promise<void>;
   /** Value of YAML `plugin:` — used as the key for VS Code `cliPluginConfiguration`. */

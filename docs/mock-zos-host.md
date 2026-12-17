@@ -235,8 +235,8 @@ printf '[127.0.0.1]:4022 %s\n' "$(ssh-keygen -y -f ~/mock-zos/_ssh/host_key)" >>
 
 ### 2. Authenticate
 
-The MCP server tries **SSH key auth first**, then a password. The mock host
-accepts both.
+The local stdio server tries **SSH key auth first**, then a password.
+HTTP JWT sessions use password authentication. The mock host accepts both.
 
 **SSH key (preferred, exercises the key-auth path end-to-end).** Add the public
 key to the mock user's `authorizedKeys` in `users.json`, then point the server at

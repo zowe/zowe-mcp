@@ -48,7 +48,7 @@ export interface LoadNativeOptions {
   requestPasswordViaElicitation?: NativeCredentialProviderOptions['requestPasswordViaElicitation'];
   /** When set, called when an elicited password is used so the extension can persist it. */
   onElicitedPasswordUsed?: NativeCredentialProviderOptions['onElicitedPasswordUsed'];
-  /** When true, never attempt SSH key authentication (standalone: ZOWE_MCP_DISABLE_SSH_KEY; VS Code: zoweMCP.preferSshKey off). */
+  /** Skip SSH client key resolution. Always true for HTTP JWT sessions. */
   disableSshKey?: boolean;
   /** VS Code only: callback when auth fails (sends password-invalid event). */
   onPasswordInvalid?: (user: string, host: string, port?: number) => void;

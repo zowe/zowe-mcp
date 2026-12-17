@@ -9,7 +9,7 @@
  *
  */
 
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
@@ -20,8 +20,10 @@ import {
   loadTenantSystems,
   mergeTenantJobCard,
   removeTenantSystem,
+  saveTenantCliPluginProfiles,
   saveTenantSystems,
   tenantFileBaseFromSub,
+  TenantStoreError,
 } from '../src/persistence/tenant-connections-store.js';
 
 describe('tenant-connections-store', () => {
@@ -98,5 +100,50 @@ describe('tenant-connections-store', () => {
     const file = loadTenantConnectionsFile(dir, sub);
     expect(file?.systems).toEqual(['a@b', 'c@d']);
     expect(file?.jobCards?.['a@b']).toBe('//J1');
+  });
+
+  it('preserves sibling plugins, connections and job cards across updates', () => {
+    dir = mkdtempSync(join(tmpdir(), 'zowe-mcp-tenant-'));
+    const sub = 'sub-profiles';
+    const profiles = { connection: { profiles: [{ id: 'dev' }], default: 'dev' } };
+    saveTenantCliPluginProfiles(dir, sub, 'first', profiles, undefined);
+    appendTenantSystem(dir, sub, 'u@h');
+    mergeTenantJobCard(dir, sub, 'u@h', '//J1');
+    saveTenantCliPluginProfiles(dir, sub, 'second', profiles, undefined);
+    saveTenantCliPluginProfiles(dir, sub, 'first', {}, profiles);
+    const saved = loadTenantConnectionsFile(dir, sub);
+    expect(saved).toMatchObject({
+      systems: ['u@h'],
+      jobCards: { 'u@h': '//J1' },
+    });
+    expect(saved?.cliPluginProfiles).toEqual({ first: {}, second: profiles });
+    expect(loadTenantConnectionsFile(dir, 'other-sub')).toBeNull();
+  });
+
+  it('rejects an overlapping save without overwriting the latest profiles', () => {
+    dir = mkdtempSync(join(tmpdir(), 'zowe-mcp-tenant-'));
+    const saved = { connection: { profiles: [{ id: 'first' }] } };
+    saveTenantCliPluginProfiles(dir, 'user', 'plugin', saved, undefined);
+    expect(() => saveTenantCliPluginProfiles(dir, 'user', 'plugin', {}, undefined)).toThrow(
+      'retry your edit'
+    );
+    expect(loadTenantConnectionsFile(dir, 'user')?.cliPluginProfiles?.plugin).toEqual(saved);
+  });
+
+  it.each([
+    '{invalid',
+    '{"systems":["bad-spec"]}',
+    '{"systems":[],"cliPluginProfiles":{"test":{"connection":null}}}',
+  ])('preserves unreadable data during all edits (%s)', invalid => {
+    dir = mkdtempSync(join(tmpdir(), 'zowe-mcp-tenant-'));
+    const path = join(dir, `${tenantFileBaseFromSub('user')}.json`);
+    writeFileSync(path, invalid);
+    expect(() => saveTenantSystems(dir, 'user', ['a@h'])).toThrow(TenantStoreError);
+    expect(() => removeTenantSystem(dir, 'user', 'a@h')).toThrow(TenantStoreError);
+    expect(() => mergeTenantJobCard(dir, 'user', 'a@h', '//TEST JOB')).toThrow(TenantStoreError);
+    expect(() => saveTenantCliPluginProfiles(dir, 'user', 'first', {}, undefined)).toThrow(
+      TenantStoreError
+    );
+    expect(readFileSync(path, 'utf8')).toBe(invalid);
   });
 });

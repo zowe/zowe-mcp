@@ -24,6 +24,12 @@ don't warrant an entry (CI, chores, internal refactors, docs-only) can carry the
 
 ### Changed
 
+- HTTP servers using JWT authentication now require passwords for native
+  SSH connections. They no longer use SSH client keys from the server
+  account. Local stdio sessions still support SSH keys.
+- HTTP JWT sessions save CLI plugin profiles per signed-in user and leave
+  startup configuration files unchanged. Other windows pick up edits on
+  their next CLI operation. Set `ZOWE_MCP_TENANT_STORE_DIR` to enable edits.
 - Update the bundled Zowe Remote SSH SDK to support the upstream rename from zowex to zo. The mock z/OS host currently rejects the new executable name, causing server startup and version checks to fail. This change supports zo while preserving compatibility with older zowex clients.
 - Bundled zowex SDK pin moved to the 0.9.0 nightly (2026-08-25): brings the `consoleCommand` JSON-RPC support and the slimmed APF-authorized `zoweax` companion; hosts running older auto-deployed servers are redeployed on next connect. Also fixed the `sdk-switch.js nightly` resolver picking stale pre-rename artifacts (lexical sort) — it now filters to the current package name and sorts by datestamp.
 - Bundled zowex SDK pin moved to the 0.9.0 nightly (2026-09-04). Also fixed `sdk-switch.js` recording the wrong version in `resources/zowex-pin.json`: it read the tarball's `package.json` with `tar --include=`, a bsdtar-only flag that GNU tar rejects outright, and the failure was swallowed so the function silently returned its fallback. Pins generated on CI therefore recorded `"version": "nightly"` and derived the doubled filename `zowe-zowex-for-zowe-sdk-nightly-nightly-<datestamp>.tgz`, while pins written on macOS were correct. It now extracts to stdout (`tar -xzOf`), which works on both, and warns instead of falling back silently. Also cleared the three CodeQL findings standing against `scripts/sdk-switch.js`: the tarball is read via `execFileSync` with an argument list so the path never reaches a shell, command-line arguments (version, PR number, branch name) are validated against an allow-list before being interpolated into any shell command, and `removeSdkIntegrityFromLockfile` no longer checks the lockfile's existence before reading it (a check-then-use file-system race) — it reads and treats `ENOENT` as "nothing to do".
@@ -53,6 +59,9 @@ don't warrant an entry (CI, chores, internal refactors, docs-only) can carry the
 
 ### Fixed
 
+- If a tenant file is unreadable, the server preserves it and reports
+  recovery steps in `getContext`. The affected session can use startup
+  defaults, and `submitJob` warns when an elicited job card stays in memory.
 - **Unauthenticated crash on the HTTP transport.** `startHttp` kept its active
   sessions in a plain object indexed by the client-supplied `mcp-session-id`
   header, so a request carrying `mcp-session-id: __proto__` (or `constructor`,

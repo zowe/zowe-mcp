@@ -14,6 +14,10 @@ don't warrant an entry (CI, chores, internal refactors, docs-only) can carry the
 
 ## [Unreleased]
 
+### Added
+
+- `docs/tools-list.json`: the server's `tools/list`, `prompts/list`, `resources/list` and `resources/templates/list` results as JSON (full capability tier, including the bundled Db2 CLI plugin tools), for clients and reviewers that need the complete input and output schemas. `generate-docs` writes it next to `docs/mcp-reference.md` (`--tools-list <path>` to change the location), and CI fails when it is out of date.
+
 ## [0.11.0] - 2026-12-17
 
 ### Added

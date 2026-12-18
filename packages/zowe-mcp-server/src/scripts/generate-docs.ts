@@ -15,13 +15,16 @@
  *
  * Spins up the server in-memory with a temporary mock backend, connects an
  * MCP client, lists everything, calls each tool with sample inputs from
- * mcp-reference-inputs.yaml, and writes the output to a file.
+ * mcp-reference-inputs.yaml, and writes the output to a file. The raw
+ * `tools/list`, `prompts/list`, `resources/list` and `resources/templates/list`
+ * results are also written as JSON, so tool schema changes show up in diffs.
  *
  * Usage:
- *   npx @zowe/mcp-server generate-docs [--output <path>] [--inputs <path>]
+ *   npx @zowe/mcp-server generate-docs [--output <path>] [--inputs <path>] [--tools-list <path>]
  *
  * Default output: docs/mcp-reference.md (relative to repo root)
  * Default inputs: docs/mcp-reference-inputs.yaml (relative to repo root)
+ * Default tools list: docs/tools-list.json (relative to repo root)
  *
  * If the inputs file does not exist, a skeleton is generated with empty
  * arguments for every tool and written to the inputs path.
@@ -63,12 +66,14 @@ const log = new Logger({ name: 'generate-docs' });
 interface ParsedCliArgs {
   output: string;
   inputs: string;
+  toolsList: string;
 }
 
 function parseArgs(): ParsedCliArgs {
   const args = process.argv.slice(2);
   let output: string | undefined;
   let inputs: string | undefined;
+  let toolsList: string | undefined;
   for (let i = 0; i < args.length; i++) {
     if (args[i] === '--output' && i + 1 < args.length) {
       output = args[++i];
@@ -78,12 +83,17 @@ function parseArgs(): ParsedCliArgs {
       inputs = args[++i];
     } else if (args[i].startsWith('--inputs=')) {
       inputs = args[i].slice(9);
+    } else if (args[i] === '--tools-list' && i + 1 < args.length) {
+      toolsList = args[++i];
+    } else if (args[i].startsWith('--tools-list=')) {
+      toolsList = args[i].slice(13);
     }
   }
   const cwd = process.cwd();
   return {
     output: output ?? resolve(cwd, 'docs', 'mcp-reference.md'),
     inputs: inputs ?? resolve(cwd, 'docs', 'mcp-reference-inputs.yaml'),
+    toolsList: toolsList ?? resolve(cwd, 'docs', 'tools-list.json'),
   };
 }
 
@@ -871,8 +881,8 @@ function generateDefaultInputs(tools: ToolInfo[]): Record<string, Record<string,
 // ---------------------------------------------------------------------------
 
 async function main(): Promise<void> {
-  const { output, inputs: inputsPath } = parseArgs();
-  log.info('Generating MCP reference documentation', { output, inputsPath });
+  const { output, inputs: inputsPath, toolsList: toolsListPath } = parseArgs();
+  log.info('Generating MCP reference documentation', { output, inputsPath, toolsListPath });
 
   // Pin the mock clock so time-dependent example output (e.g. the TSO `TIME`
   // command) is deterministic across machines and runs — keeps the generated
@@ -1134,13 +1144,15 @@ async function main(): Promise<void> {
 
       // Track vendor plugin groups separately so we can write per-vendor docs.
       const vendorGroupsByVendor = new Map<string, ToolGroup[]>();
+      // The tools/list result after the last plugin is registered (raw, for tools-list.json).
+      let listedTools = toolsResult.tools;
 
       for (const { yamlFile, yamlPath, source } of pluginYamlEntries) {
         // Docs generation never calls tools, so an empty state is sufficient here.
         const pluginState = createEmptyPluginState();
         const pluginConfig = loadAndRegisterPluginYaml(server, yamlPath, pluginState, log);
-        const updatedToolsResult = await client.listTools();
-        const allTools = updatedToolsResult.tools as unknown as ToolInfo[];
+        listedTools = (await client.listTools()).tools;
+        const allTools = listedTools as unknown as ToolInfo[];
         const knownToolNames = new Set([
           ...coreToolNameSet,
           ...toolGroups.flatMap(g => g.tools.map(t => t.name)),
@@ -1325,6 +1337,19 @@ async function main(): Promise<void> {
       writeFileSync(output, markdown, 'utf-8');
       log.info(`Documentation written to ${output}`);
       process.stdout.write(`Documentation written to ${output}\n`);
+
+      // Raw list results as a client receives them (full tier, every bundled CLI plugin),
+      // in registration order. Contains no version or timestamp, so it changes only when
+      // a tool, prompt or resource definition does.
+      const toolsList = {
+        tools: listedTools,
+        prompts: promptsResult.prompts,
+        resources: resourcesResult.resources,
+        resourceTemplates: templatesResult.resourceTemplates,
+      };
+      writeFileSync(toolsListPath, `${JSON.stringify(toolsList, null, 2)}\n`, 'utf-8');
+      log.info(`Tools list written to ${toolsListPath}`);
+      process.stdout.write(`Tools list written to ${toolsListPath}\n`);
 
       // Write per-vendor reference docs containing only that vendor's CLI plugin tools.
       for (const [vendorName, vGroups] of vendorGroupsByVendor) {

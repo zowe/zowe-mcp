@@ -199,11 +199,11 @@ jobs:
 
           # The reference docs embed the server version in their header, so the
           # version bump alone leaves them stale and fails the ci.yml docs-drift
-          # gate (`git diff --exit-code docs/mcp-reference.md
+          # gate (`git diff --exit-code docs/mcp-reference.md docs/tools-list.json
           # vendor/zowe/docs/mcp-reference-vendor.md`). Regenerate and stage them
           # in the same commit.
           npm run generate-docs
-          git add -- docs/mcp-reference.md vendor/zowe/docs/mcp-reference-vendor.md
+          git add -- docs/mcp-reference.md docs/tools-list.json vendor/zowe/docs/mcp-reference-vendor.md
 
           git commit -s -m "chore: set development version to ${NEXT_VERSION}"
           git push "https://x-access-token:${GH_TOKEN}@github.com/${{ github.repository }}.git" "HEAD:refs/heads/${BRANCH}"

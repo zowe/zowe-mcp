@@ -51,6 +51,10 @@ tmp/
 # Documentation (formatted by markdownlint instead)
 *.md
 
+# Written by `npm run generate-docs` and compared byte-for-byte by the CI
+# docs-drift gate; Prettier would collapse its JSON.stringify arrays.
+docs/tools-list.json
+
 # VS Code extension generated types
 packages/zowe-mcp-vscode/vscode.d.ts
 

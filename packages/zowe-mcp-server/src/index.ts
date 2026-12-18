@@ -344,12 +344,16 @@ function parseArgs(): ParsedArgs | undefined {
     )
     .command(
       'generate-docs',
-      'Generate Markdown documentation of all MCP tools, prompts, and resources',
+      'Generate Markdown documentation and a JSON tools/list snapshot of all MCP tools, prompts, and resources',
       y =>
         y.options({
           output: {
             type: 'string',
             describe: 'Output file path (default: docs/mcp-reference.md)',
+          },
+          'tools-list': {
+            type: 'string',
+            describe: 'JSON tools/list snapshot path (default: docs/tools-list.json)',
           },
         }),
       () => {

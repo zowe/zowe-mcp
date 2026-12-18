@@ -187,24 +187,16 @@
           },
           "mainframeMvsEncoding": {
             "description": "MVS/data set encoding (EBCDIC) for this system. Omit to leave unchanged; pass null to use MCP server default.",
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "mainframeUssEncoding": {
             "description": "Mainframe USS encoding (EBCDIC) for this system. Omit to leave unchanged; pass null to use MCP server default.",
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -237,24 +229,16 @@
           },
           "mainframeMvsEncoding": {
             "description": "Per-system MVS/data set encoding override (e.g. IBM-037). null = use MCP server default.",
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           },
           "mainframeUssEncoding": {
             "description": "Per-system USS encoding override (e.g. IBM-1047). null = use MCP server default.",
-            "anyOf": [
-              {
-                "type": "string"
-              },
-              {
-                "type": "null"
-              }
+            "type": [
+              "string",
+              "null"
             ]
           }
         },
@@ -310,15 +294,11 @@
                 "description": "Registered component names (e.g. context, datasets, uss)."
               },
               "backend": {
-                "anyOf": [
-                  {
-                    "type": "string"
-                  },
-                  {
-                    "type": "null"
-                  }
-                ],
-                "description": "Active backend: mock, zowex, or null."
+                "description": "Active backend: mock, zowex, or null.",
+                "type": [
+                  "string",
+                  "null"
+                ]
               },
               "maxEffectLevel": {
                 "description": "Maximum resource effect level allowed by the active capability tier (none, read, update, delete, or execute). Determines which tools are registered.",
@@ -441,24 +421,16 @@
                 },
                 "mainframeMvsEncoding": {
                   "description": "Per-system MVS encoding when set.",
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
+                  "type": [
+                    "string",
+                    "null"
                   ]
                 },
                 "mainframeUssEncoding": {
                   "description": "Per-system USS encoding when set.",
-                  "anyOf": [
-                    {
-                      "type": "string"
-                    },
-                    {
-                      "type": "null"
-                    }
+                  "type": [
+                    "string",
+                    "null"
                   ]
                 }
               },
@@ -744,7 +716,7 @@
     },
     {
       "name": "listMembers",
-      "description": "List members of a PDS or PDS/E data set Results are paginated (default 500, max 1000 per page); follow the pagination instructions in the server instructions.",
+      "description": "List members of a PDS or PDS/E data set. Results are paginated (default 500, max 1000 per page); follow the pagination instructions in the server instructions. Each entry includes ISPF statistics (user, version, modLevel, createdDate, modifiedDate, modifiedTime, record counts, sclm) when recorded for that member — use these to answer \"who last updated/created this member\" questions. Fields are omitted for members with no ISPF stats recorded.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -822,6 +794,46 @@
                 "member": {
                   "type": "string",
                   "description": "PDS or PDS/E member name (up to 8 characters, uppercase)."
+                },
+                "user": {
+                  "description": "ISPF statistics: user ID that created or last saved the member.",
+                  "type": "string"
+                },
+                "version": {
+                  "description": "ISPF statistics: version number.",
+                  "type": "number"
+                },
+                "modLevel": {
+                  "description": "ISPF statistics: modification level.",
+                  "type": "number"
+                },
+                "createdDate": {
+                  "description": "ISPF statistics: creation date (YYYY-MM-DD).",
+                  "type": "string"
+                },
+                "modifiedDate": {
+                  "description": "ISPF statistics: last modified date (YYYY-MM-DD).",
+                  "type": "string"
+                },
+                "modifiedTime": {
+                  "description": "ISPF statistics: last modified time.",
+                  "type": "string"
+                },
+                "currentRecords": {
+                  "description": "ISPF statistics: current number of records.",
+                  "type": "number"
+                },
+                "initialRecords": {
+                  "description": "ISPF statistics: initial number of records.",
+                  "type": "number"
+                },
+                "modifiedRecords": {
+                  "description": "ISPF statistics: number of records modified since the member was created.",
+                  "type": "number"
+                },
+                "sclm": {
+                  "description": "ISPF statistics: SCLM flag, present whenever ISPF statistics are recorded ('Y' = last updated via SCLM, 'N' = via plain ISPF edit) — not omitted for non-SCLM members.",
+                  "type": "string"
                 }
               },
               "required": [
@@ -829,7 +841,7 @@
               ],
               "additionalProperties": false
             },
-            "description": "Array of PDS or PDS/E member entries. Each entry has the member name (up to 8 characters, uppercase)."
+            "description": "Array of PDS or PDS/E member entries. Each entry has the member name (up to 8 characters, uppercase) plus ISPF statistics when recorded for that member (user, version, modLevel, createdDate, modifiedDate, modifiedTime, currentRecords, initialRecords, modifiedRecords, sclm) — omitted for members with no ISPF stats."
           },
           "_result": {
             "type": "object",
@@ -1393,6 +1405,10 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 9007199254740991
+          },
+          "binary": {
+            "description": "Return raw bytes base64-encoded in data.contentBase64 instead of data.lines, with no EBCDIC conversion. For non-text content (tersed files, load modules). Excludes encoding, startLine, lineCount.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -1444,7 +1460,11 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "Content as array of lines (UTF-8). When _result.hasMore is true, call again with startLine/lineCount to get more."
+                "description": "Content as array of lines (UTF-8). When _result.hasMore is true, call again with startLine/lineCount to get more. Empty for binary reads."
+              },
+              "contentBase64": {
+                "description": "Raw content as base64. Present only for binary reads (binary: true).",
+                "type": "string"
               },
               "etag": {
                 "type": "string",
@@ -1532,11 +1552,11 @@
             "description": "Fully qualified data set name (e.g. USER.SRC.COBOL)."
           },
           "lines": {
+            "description": "UTF-8 content to write as an array of lines (one string per record). Required unless binary is true.",
             "type": "array",
             "items": {
               "type": "string"
-            },
-            "description": "UTF-8 content to write as an array of lines (one string per record)."
+            }
           },
           "member": {
             "description": "Member name for PDS or PDS/E data sets.",
@@ -1548,6 +1568,14 @@
           },
           "etag": {
             "description": "ETag from a previous readDataset call for optimistic locking.",
+            "type": "string"
+          },
+          "binary": {
+            "description": "Write raw bytes from contentBase64 instead of lines, with no EBCDIC conversion. For non-text content (tersed files, load modules). Excludes lines, encoding, startLine, endLine. Target must already exist; the whole content is replaced. The z/OS server writes the bytes as fixed-length records, NUL-pads the last record, and does not preserve the target RECFM/LRECL — after writing, re-check the attributes with getDatasetAttributes if a downstream consumer (TRSMAIN, IEBCOPY, a load library) depends on them.",
+            "type": "boolean"
+          },
+          "contentBase64": {
+            "description": "Base64-encoded raw content to write when binary is true.",
             "type": "string"
           },
           "encoding": {
@@ -1564,8 +1592,7 @@
           }
         },
         "required": [
-          "dsn",
-          "lines"
+          "dsn"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       },
@@ -3177,6 +3204,10 @@
             "type": "integer",
             "minimum": 1,
             "maximum": 9007199254740991
+          },
+          "binary": {
+            "description": "Return raw bytes base64-encoded in data.contentBase64 instead of data.lines, with no encoding conversion. For non-text files. Excludes encoding, startLine, lineCount.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -3228,7 +3259,11 @@
                 "items": {
                   "type": "string"
                 },
-                "description": "File content as UTF-8 array of lines; may be a line window."
+                "description": "File content as UTF-8 array of lines; may be a line window. Empty for binary reads."
+              },
+              "contentBase64": {
+                "description": "Raw content as base64. Present only for binary reads (binary: true).",
+                "type": "string"
               },
               "etag": {
                 "type": "string",
@@ -3464,11 +3499,11 @@
             "description": "USS file path: absolute (starts with /) or relative to current working directory (see getContext.ussCwd)."
           },
           "lines": {
+            "description": "UTF-8 content to write as an array of lines (one string per line). Required unless binary is true.",
             "type": "array",
             "items": {
               "type": "string"
-            },
-            "description": "UTF-8 content to write as an array of lines (one string per line)."
+            }
           },
           "system": {
             "description": "Optional. Target z/OS system (a host, or user@host when several connections exist). Omit it to use the active/default connection — you do not need to select or set a system first, and you should still call the tool when no system has been chosen yet. Specify it only to target a different configured system.",
@@ -3481,11 +3516,18 @@
           "encoding": {
             "description": "Mainframe encoding. Omit for default.",
             "type": "string"
+          },
+          "binary": {
+            "description": "Write raw bytes from contentBase64 instead of lines, with no encoding conversion. For non-text files. Excludes lines, encoding.",
+            "type": "boolean"
+          },
+          "contentBase64": {
+            "description": "Base64-encoded raw content to write when binary is true.",
+            "type": "string"
           }
         },
         "required": [
-          "path",
-          "lines"
+          "path"
         ],
         "$schema": "http://json-schema.org/draft-07/schema#"
       },
@@ -4932,6 +4974,143 @@
       }
     },
     {
+      "name": "queryTso",
+      "description": "Run a read-only TSO query command on z/OS, such as LISTUSER, LISTGRP, LISTDSD, RLIST, SEARCH, LISTDS, LISTCAT, or TIME. Results may be line-windowed; follow the pagination instructions in the server instructions. Only read-only query commands are accepted (no confirmation prompts, nothing that changes the system), so it is available to read-only users; use runSafeTsoCommand for anything else. Commands run through tsocmd in a z/OS UNIX environment with no TSO session allocations or help data sets, so LISTALC, HELP and STATUS return little there. RACF output is limited to what the signed-in user is authorized to see, and command direction (AT/ONLYAT), SEARCH CLIST and LISTCAT OUTFILE are refused",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "commandText": {
+            "type": "string",
+            "description": "The TSO query command, e.g. LISTUSER USER01 TSO, LISTGRP SYS1, LISTDSD DATASET('USER.DATA') ALL, RLIST FACILITY BPX.SUPERUSER ALL, SEARCH CLASS(DATASET) MASK(USER), LISTDS 'USER.DATA'."
+          },
+          "system": {
+            "description": "Optional. Target z/OS system (a host, or user@host when several connections exist). Omit it to use the active/default connection — you do not need to select or set a system first, and you should still call the tool when no system has been chosen yet. Specify it only to target a different configured system.",
+            "type": "string"
+          },
+          "startLine": {
+            "description": "1-based first line of output to return. Default: 1.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "lineCount": {
+            "description": "Number of lines to return. Omit for default window size.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "commandText"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "_context": {
+            "type": "object",
+            "properties": {
+              "system": {
+                "type": "string",
+                "description": "Resolved z/OS system hostname (target of the operation)."
+              }
+            },
+            "required": [
+              "system"
+            ],
+            "additionalProperties": false,
+            "description": "Resolution context: target z/OS system."
+          },
+          "messages": {
+            "description": "Operational messages: line-window hints (e.g. call again with startLine/lineCount). Omitted when empty.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "lines": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "TSO command output (UTF-8) as array of lines; may be a line window."
+              },
+              "mimeType": {
+                "type": "string",
+                "description": "Content type (e.g. text/plain, text/x-jcl)."
+              }
+            },
+            "required": [
+              "lines",
+              "mimeType"
+            ],
+            "additionalProperties": false
+          },
+          "_result": {
+            "type": "object",
+            "properties": {
+              "totalLines": {
+                "type": "number",
+                "description": "Total number of lines in the full content."
+              },
+              "startLine": {
+                "type": "number",
+                "description": "1-based line number of the first line returned in this window."
+              },
+              "returnedLines": {
+                "type": "number",
+                "description": "Number of lines in the returned window."
+              },
+              "contentLength": {
+                "type": "number",
+                "description": "Character count of the returned text."
+              },
+              "mimeType": {
+                "type": "string",
+                "description": "Inferred content type (e.g. text/plain, text/x-cobol, text/x-jcl). Used for display or syntax highlighting."
+              },
+              "hasMore": {
+                "type": "boolean",
+                "description": "True if more lines exist. Call the tool again with startLine and lineCount to fetch the next window."
+              }
+            },
+            "required": [
+              "totalLines",
+              "startLine",
+              "returnedLines",
+              "contentLength",
+              "mimeType",
+              "hasMore"
+            ],
+            "additionalProperties": false,
+            "description": "Line-window metadata for TSO output."
+          }
+        },
+        "required": [
+          "_context",
+          "data",
+          "_result"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "TSO command output. data has lines and mimeType; _result has totalLines, startLine, returnedLines, hasMore. Can return tool execution error when command is blocked or requires confirmation."
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "_meta": {
+        "resourceEffectLevel": 1
+      }
+    },
+    {
       "name": "listApfLibraries",
       "description": "List the APF-authorized (Authorized Program Facility) data sets on the z/OS system, each with its volume serial. Results are paginated (default 500, max 1000 per page); follow the pagination instructions in the server instructions. Use this to audit which load libraries are authorized to run privileged code.",
       "inputSchema": {
@@ -5116,6 +5295,121 @@
               "additionalProperties": false
             },
             "description": "PROCLIB data sets (in concatenation order) for this page."
+          },
+          "_result": {
+            "type": "object",
+            "properties": {
+              "count": {
+                "type": "number",
+                "description": "Number of items returned in this page."
+              },
+              "totalAvailable": {
+                "type": "number",
+                "description": "Total matching items before pagination."
+              },
+              "offset": {
+                "type": "number",
+                "description": "0-based offset of the first item in this page."
+              },
+              "hasMore": {
+                "type": "boolean",
+                "description": "True if more items exist. Call the tool again with offset = offset + count and the same limit to fetch the next page."
+              }
+            },
+            "required": [
+              "count",
+              "totalAvailable",
+              "offset",
+              "hasMore"
+            ],
+            "additionalProperties": false,
+            "description": "Pagination metadata: count, totalAvailable, offset, hasMore."
+          }
+        },
+        "required": [
+          "_context",
+          "data",
+          "_result"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "_meta": {
+        "resourceEffectLevel": 1
+      }
+    },
+    {
+      "name": "listParmlib",
+      "description": "List the PARMLIB concatenation on the z/OS system (the data sets searched for system parameter members like IEASYSxx, in order). Results are paginated (default 500, max 1000 per page); follow the pagination instructions in the server instructions. Use this to find where system parmlib members live.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "system": {
+            "description": "Optional. Target z/OS system (a host, or user@host when several connections exist). Omit it to use the active/default connection — you do not need to select or set a system first, and you should still call the tool when no system has been chosen yet. Specify it only to target a different configured system.",
+            "type": "string"
+          },
+          "offset": {
+            "description": "0-based index of the first item to return. Default: 0.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "limit": {
+            "description": "Maximum items to return. Default: 500, max 1000.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "_context": {
+            "type": "object",
+            "properties": {
+              "system": {
+                "type": "string",
+                "description": "Resolved z/OS system hostname (target of the operation)."
+              }
+            },
+            "required": [
+              "system"
+            ],
+            "additionalProperties": false,
+            "description": "Resolution context: target z/OS system."
+          },
+          "messages": {
+            "description": "Operational messages (e.g. pagination/line-window hints). Omitted when empty.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "data": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "dsn": {
+                  "type": "string",
+                  "description": "PARMLIB data set name."
+                }
+              },
+              "required": [
+                "dsn"
+              ],
+              "additionalProperties": false
+            },
+            "description": "PARMLIB data sets (in concatenation order) for this page."
           },
           "_result": {
             "type": "object",
@@ -5946,7 +6240,7 @@
             "type": "string"
           },
           "password": {
-            "description": "PKCS#12 passphrase (used with format p12).",
+            "description": "PKCS#12 passphrase. Required when format is \"p12\".",
             "type": "string"
           },
           "system": {
@@ -9299,6 +9593,461 @@
         ],
         "$schema": "http://json-schema.org/draft-07/schema#",
         "additionalProperties": false
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "_meta": {
+        "resourceEffectLevel": 1
+      }
+    },
+    {
+      "name": "runConsoleCommand",
+      "description": "Run a z/OS operator console command (e.g. DISPLAY T, DISPLAY A). Prefer a dedicated tool when one exists (listProclib, listParmlib, listApfLibraries, listLinklist, viewSyslog, dataset/job tools): dedicated tools return structured output and need less authorization than console commands. System-shutdown commands (HALT, SHUTDOWN, QUIESCE, Z EOD) are blocked. Other non-display commands (SET, VARY, CANCEL, FORCE, START, STOP, MODIFY) require user approval. Unknown commands also require user approval.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "commandText": {
+            "type": "string",
+            "description": "Console command to execute (e.g. \"D T\", \"D A,L\", \"DISPLAY IPLINFO\")."
+          },
+          "consoleName": {
+            "description": "Console name (optional): 1-8 characters from A-Z, 0-9, $, #, @. Defaults to a name derived from the user ID.",
+            "type": "string"
+          },
+          "system": {
+            "description": "Optional. Target z/OS system (a host, or user@host when several connections exist). Omit it to use the active/default connection — you do not need to select or set a system first, and you should still call the tool when no system has been chosen yet. Specify it only to target a different configured system.",
+            "type": "string"
+          },
+          "startLine": {
+            "description": "1-based start line for paginating a previous result.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "lineCount": {
+            "description": "Number of lines to return from startLine.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "commandText"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "_context": {
+            "type": "object",
+            "properties": {
+              "system": {
+                "type": "string",
+                "description": "Resolved z/OS system hostname (target of the operation)."
+              }
+            },
+            "required": [
+              "system"
+            ],
+            "additionalProperties": false,
+            "description": "Resolution context: target z/OS system."
+          },
+          "messages": {
+            "description": "Operational messages: pagination hints, resolution notes. Omitted when empty.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "lines": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Console command output as array of lines."
+              },
+              "mimeType": {
+                "type": "string",
+                "description": "Content type (text/plain)."
+              }
+            },
+            "required": [
+              "lines",
+              "mimeType"
+            ],
+            "additionalProperties": false
+          },
+          "_result": {
+            "type": "object",
+            "properties": {
+              "totalLines": {
+                "type": "number",
+                "description": "Total number of lines in the full content."
+              },
+              "startLine": {
+                "type": "number",
+                "description": "1-based line number of the first line returned in this window."
+              },
+              "returnedLines": {
+                "type": "number",
+                "description": "Number of lines in the returned window."
+              },
+              "contentLength": {
+                "type": "number",
+                "description": "Character count of the returned text."
+              },
+              "mimeType": {
+                "type": "string",
+                "description": "Inferred content type (e.g. text/plain, text/x-cobol, text/x-jcl). Used for display or syntax highlighting."
+              },
+              "hasMore": {
+                "type": "boolean",
+                "description": "True if more lines exist. Call the tool again with startLine and lineCount to fetch the next window."
+              }
+            },
+            "required": [
+              "totalLines",
+              "startLine",
+              "returnedLines",
+              "contentLength",
+              "mimeType",
+              "hasMore"
+            ],
+            "additionalProperties": false,
+            "description": "Result metadata (line window)."
+          }
+        },
+        "required": [
+          "_context",
+          "data",
+          "_result"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "Output of a z/OS console command. data has lines and mimeType; _result has line metadata."
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "_meta": {
+        "resourceEffectLevel": 4
+      }
+    },
+    {
+      "name": "display",
+      "description": "Run a read-only z/OS DISPLAY operator console command and return its output. Results may be line-windowed; follow the pagination instructions in the server instructions. Pass only the operands (such as T, A,L, IPLINFO, or PROG,APF): the server adds the DISPLAY verb, so no other console command can be issued. Use runConsoleCommand (requires the full capability tier) for any other console command. Prefer a dedicated tool when one exists (listProclib, listApfLibraries, listLinklist, viewSyslog)",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "operands": {
+            "type": "string",
+            "description": "Operands of the DISPLAY command, without the DISPLAY verb. Common operands: \"T\" (local and UTC time and date), \"A,L\" (detailed list of active jobs, started tasks and TSO users; \"A\" alone gives only summary counts), \"M=STOR\" (central storage status), \"IPLINFO\" (IPL date, release, parmlib members, IPL device), \"PROG,APF\" (APF-authorized libraries). Full syntax: z/OS MVS System Commands, DISPLAY command."
+          },
+          "consoleName": {
+            "description": "Console name (optional): 1-8 characters from A-Z, 0-9, $, #, @. Defaults to a name derived from the user ID.",
+            "type": "string"
+          },
+          "system": {
+            "description": "Optional. Target z/OS system (a host, or user@host when several connections exist). Omit it to use the active/default connection — you do not need to select or set a system first, and you should still call the tool when no system has been chosen yet. Specify it only to target a different configured system.",
+            "type": "string"
+          },
+          "startLine": {
+            "description": "1-based start line for paginating a previous result.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "lineCount": {
+            "description": "Number of lines to return from startLine.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "operands"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "outputSchema": {
+        "type": "object",
+        "properties": {
+          "_context": {
+            "type": "object",
+            "properties": {
+              "system": {
+                "type": "string",
+                "description": "Resolved z/OS system hostname (target of the operation)."
+              }
+            },
+            "required": [
+              "system"
+            ],
+            "additionalProperties": false,
+            "description": "Resolution context: target z/OS system."
+          },
+          "messages": {
+            "description": "Operational messages: pagination hints, resolution notes. Omitted when empty.",
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "data": {
+            "type": "object",
+            "properties": {
+              "lines": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Console command output as array of lines."
+              },
+              "mimeType": {
+                "type": "string",
+                "description": "Content type (text/plain)."
+              }
+            },
+            "required": [
+              "lines",
+              "mimeType"
+            ],
+            "additionalProperties": false
+          },
+          "_result": {
+            "type": "object",
+            "properties": {
+              "totalLines": {
+                "type": "number",
+                "description": "Total number of lines in the full content."
+              },
+              "startLine": {
+                "type": "number",
+                "description": "1-based line number of the first line returned in this window."
+              },
+              "returnedLines": {
+                "type": "number",
+                "description": "Number of lines in the returned window."
+              },
+              "contentLength": {
+                "type": "number",
+                "description": "Character count of the returned text."
+              },
+              "mimeType": {
+                "type": "string",
+                "description": "Inferred content type (e.g. text/plain, text/x-cobol, text/x-jcl). Used for display or syntax highlighting."
+              },
+              "hasMore": {
+                "type": "boolean",
+                "description": "True if more lines exist. Call the tool again with startLine and lineCount to fetch the next window."
+              }
+            },
+            "required": [
+              "totalLines",
+              "startLine",
+              "returnedLines",
+              "contentLength",
+              "mimeType",
+              "hasMore"
+            ],
+            "additionalProperties": false,
+            "description": "Result metadata (line window)."
+          }
+        },
+        "required": [
+          "_context",
+          "data",
+          "_result"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#",
+        "additionalProperties": false,
+        "description": "Output of a z/OS console command. data has lines and mimeType; _result has line metadata."
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "_meta": {
+        "resourceEffectLevel": 1
+      }
+    },
+    {
+      "name": "db2ListConnections",
+      "description": "Lists all configured Db2 connection profiles.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {},
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "_meta": {
+        "resourceEffectLevel": 0
+      }
+    },
+    {
+      "name": "db2SetConnection",
+      "description": "Sets the active Db2 connection. Call once before using tools; auto-selected when only one profile is configured.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connectionId": {
+            "type": "string",
+            "description": "The ID of the Db2 connection profile to activate."
+          }
+        },
+        "required": [
+          "connectionId"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": true,
+        "destructiveHint": false
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "_meta": {
+        "resourceEffectLevel": 0
+      }
+    },
+    {
+      "name": "db2ExecuteSql",
+      "description": "Executes one or more SQL statements against a Db2 for z/OS subsystem to query, modify, or define database objects, including built-in catalog queries, and returns paginated result rows. Results are paginated (default 500, max 1000 per page); follow the pagination instructions in the server instructions.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connectionId": {
+            "description": "Override the active Db2 connection for this single call without changing the global default.",
+            "type": "string"
+          },
+          "query": {
+            "type": "string",
+            "description": "The SQL statement to execute. Enclose in double quotes. Separate multiple statements with semicolons. To list all tables for a schema use: \"SELECT NAME, TYPE FROM SYSIBM.SYSTABLES WHERE CREATOR = 'MYSCHEMA'\"."
+          },
+          "offset": {
+            "default": 0,
+            "description": "Zero-based index of the first item to return. Use 0 for the first page.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9007199254740991
+          },
+          "limit": {
+            "default": 200,
+            "description": "Maximum items to return per page (max 1000).",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 1000
+          }
+        },
+        "required": [
+          "query"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "_meta": {
+        "resourceEffectLevel": 4
+      }
+    },
+    {
+      "name": "db2CallProcedure",
+      "description": "Calls a Db2 stored procedure, returning its output parameters and result sets. Specify the fully qualified procedure name and provide input or output parameters using (?, ?) markers with values supplied via the parameters option.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connectionId": {
+            "description": "Override the active Db2 connection for this single call without changing the global default.",
+            "type": "string"
+          },
+          "routine": {
+            "type": "string",
+            "description": "The fully qualified stored procedure name with optional parameter markers, e.g. \"SCHEMA.PROC_NAME\" or \"SCHEMA.PROC_NAME(?, ?)\"."
+          },
+          "parameters": {
+            "type": "string",
+            "description": "Space-separated values to bind to the stored procedure parameter markers (?). For output parameters, pass a placeholder string whose length equals the expected output length, e.g. \"00\" for a 2-character output."
+          }
+        },
+        "required": [
+          "routine"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
+      },
+      "annotations": {
+        "readOnlyHint": false,
+        "destructiveHint": true
+      },
+      "execution": {
+        "taskSupport": "forbidden"
+      },
+      "_meta": {
+        "resourceEffectLevel": 4
+      }
+    },
+    {
+      "name": "db2ExportTable",
+      "description": "Exports a Db2 table as SQL INSERT statements, returning its full content in SQL format for backup, migration, or inspection. Results may be line-windowed; follow the pagination instructions in the server instructions.",
+      "inputSchema": {
+        "type": "object",
+        "properties": {
+          "connectionId": {
+            "description": "Override the active Db2 connection for this single call without changing the global default.",
+            "type": "string"
+          },
+          "table": {
+            "type": "string",
+            "description": "The fully qualified table name to export, e.g. \"SCHEMA.TABLE_NAME\"."
+          },
+          "separator": {
+            "type": "string",
+            "description": "Specify whether to add a separator between statements when exporting a table"
+          },
+          "startLine": {
+            "description": "First line to return (1-based). Omit to start from line 1.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          },
+          "lineCount": {
+            "description": "Number of lines per window (default 1000). Used with startLine for windowed reads.",
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 9007199254740991
+          }
+        },
+        "required": [
+          "table"
+        ],
+        "$schema": "http://json-schema.org/draft-07/schema#"
       },
       "annotations": {
         "readOnlyHint": true,

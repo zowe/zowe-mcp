@@ -325,5 +325,6 @@ remediation.
 | Zowe license and copyright requirements | [License & Copyright](https://github.com/zowe/community/blob/master/Technical-Steering-Committee/best-practices/license-copyright.md) |
 | Project architecture and patterns | [AGENTS.md](AGENTS.md) |
 | MCP tools reference | [docs/mcp-reference.md](docs/mcp-reference.md) |
+| MCP `tools/list` metadata (JSON) | [docs/tools-list.json](docs/tools-list.json) |
 | Eval scoreboard | [docs/eval-scoreboard.md](docs/eval-scoreboard.md) |
 | Development guide | [DEVELOPMENT.md](DEVELOPMENT.md) |
